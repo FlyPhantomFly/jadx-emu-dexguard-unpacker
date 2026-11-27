@@ -8,7 +8,7 @@ version = System.getenv("VERSION") ?: "2.3.0"
 
 // Built against io.github.flyphantomfly:jadx-emu, resolved from ~/.m2 (scripts/deploy-engine.sh publishes it there).
 // Set EMU_VERSION if the engine you published has a different version.
-val emuVersion = System.getenv("EMU_VERSION") ?: "0.2.0"
+val emuVersion = System.getenv("EMU_VERSION") ?: "0.4.1"
 
 repositories {
     mavenLocal()
