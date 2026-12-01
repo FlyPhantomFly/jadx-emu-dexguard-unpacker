@@ -10,7 +10,7 @@ A quick scan of the raw dex ranks the classes most likely to load hidden code. T
 
 ## Install
 
-You need jadx 1.5.6 or newer with the jadx-emu 0.2.0 plugin installed (any later engine works too; this tree is tested against 0.4.1).
+You need jadx 1.5.6 or newer with the jadx-emu engine installed and published to `~/.m2`. This tree is tested against the released 0.4.4 (that's the `EMU_VERSION` default).
 
 ```
 ./scripts/deploy-engine.sh ~/github/jadx-emu    # builds the engine, publishes it to ~/.m2, installs the plugin jar
@@ -18,7 +18,7 @@ You need jadx 1.5.6 or newer with the jadx-emu 0.2.0 plugin installed (any later
 ./scripts/smoke.sh                              # must end with SMOKE: PASS
 ```
 
-Use the path to your own jadx-emu checkout. Restart jadx afterwards. The log should show `jadx-emu 0.2.0 loaded: 1 extension(s) found ..., 1 active` and `dexguard-unpacker v2.3.0`.
+Use the path to your own jadx-emu checkout. Restart jadx afterwards. The log should show `jadx-emu 0.4.4 loaded: ...` and `dexguard-unpacker v2.3.0`.
 
 ## Use
 
@@ -52,8 +52,9 @@ fingerprint is the six `movz`+`movk` constant pairs the routine builds (0x55AA55
 0x2A55AA55 into x10/x12/x13), field-proven by a YARA rule across 27k+ DexGuard APKs over five months.
 
 A hit is logged (pattern, file offset, memory address), recorded under `returnToJava` in `report.json`,
-and turns into a diagnosis line. Note that actually running the library needs a native-backend adapter
-module for this extension; none has been shipped since 2.1.0, so the diagnosis only points there.
+and turns into a diagnosis line. Actually running the library needs a native backend —
+[jadx-emu-native-unidbg](https://github.com/FlyPhantomFly/jadx-emu-native-unidbg) provides one; set
+`nativeBackend=unidbg` and see Native decryption below.
 
 ## Settings
 
@@ -75,9 +76,9 @@ When a decryptor lives in a .so, the extension can run it through the engine's n
 | nativeAbi | arm64-v8a | ABI of the libraries. |
 | nativeApk | /path/…/split_config.arm64_v8a.apk | the APK that contains the libraries. Defaults to the jadx input; for a bundled app point it at the arm64 split (`.apks` bundles are auto-extracted). |
 
-Requires the jadx-emu 0.3.0+ engine with the unidbg extension installed; the bridge resolves at the first VM build, so extension load order doesn't matter. Note that DexGuard's loaders often invoke their natives reflectively, which the engine's host policy denies — allow `java.lang.reflect.Method;->invoke` in the host policy (or hook it) when a run shows `HOST_UNKNOWN_INPUT @ java/lang/reflect/Method;->invoke` in the telemetry.
+Requires the jadx-emu 0.3.0+ engine with the unidbg extension installed (tested against 0.4.4); the bridge resolves at the first VM build, so extension load order doesn't matter. Note that DexGuard's loaders often invoke their natives reflectively, which the engine's host policy denies — allow `java.lang.reflect.Method;->invoke` in the host policy (or hook it) when a run shows `HOST_UNKNOWN_INPUT @ java/lang/reflect/Method;->invoke` in the telemetry.
 
-On FaceTec the sweep takes about 12 minutes, against about 4 on the 1.x releases. The engine rewrite, `Hooks.after` and the diagnostics sink were ruled out. The cause hasn't been found.
+On FaceTec the sweep used to take about 4 minutes on the 1.x releases, about 12 on 2.x, and about 18-19 on 0.4.3. The 0.4.3 slowness had a mundane cause that took a while to find: the engine's marshaller refused the decryptor's calls with a spurious `ClassCastException` (a literal zero moved as an object), which ended each emulated loop almost as soon as it started. With that fixed (0.4.3) and the dalvik null-encoding rule in (0.4.4), those loops follow their real path instead — which on FaceTec means the sweep now runs about 90 minutes. The extra time goes into the engine's host-boundary policy checks (regex matching and class-hierarchy walks per host call); caching those verdicts is the known way to win most of it back.
 
 ## Tested on
 
