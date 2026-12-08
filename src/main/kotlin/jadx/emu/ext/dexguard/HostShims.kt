@@ -14,15 +14,17 @@ internal class HostShims(private val app: AppInfo, private val profile: DevicePr
         registerArchiveAccess(hooks)
         registerRaspEnv(hooks)
         hooks.registerMethod("Ljava/lang/System;", "identityHashCode") { _, a -> System.identityHashCode(a.getOrNull(0)) }
-        hooks.add("Ljava/lang/System;->getProperty(Ljava/lang/String;)Ljava/lang/String;") { call ->
+        hooks.add("Ljava/lang/System;->getProperty") { call ->
             SYSTEM_PROPERTIES[call.args.getOrNull(0)]?.let { call.replace(it.replace("{pkg}", app.packageName ?: "app")) }
         }
     }
 
     /** Timing + anti-tamper surface: a monotonic wall clock, no debugger, a consistent Build, ANDROID_ID. */
     private fun registerRaspEnv(hooks: ExtHooks) {
-        hooks.add("Ljava/lang/System;->currentTimeMillis()J") { call -> call.replace(VirtualClock.currentTimeMillis()) }
-        hooks.add("Ljava/lang/System;->nanoTime()J") { call -> call.replace(VirtualClock.nanoTime()) }
+        // name-only: the symbol-only handles carry Object as the return type, so an
+        // exact-signature key never matches through the reflective dismantle's hook consult
+        hooks.add("Ljava/lang/System;->currentTimeMillis") { call -> call.replace(VirtualClock.currentTimeMillis()) }
+        hooks.add("Ljava/lang/System;->nanoTime") { call -> call.replace(VirtualClock.nanoTime()) }
 
         for (cls in listOf("Landroid/os/Debug;")) {
             hooks.registerMethod(cls, "isDebuggerConnected") { _, _ -> false }
@@ -98,17 +100,17 @@ internal class HostShims(private val app: AppInfo, private val profile: DevicePr
         for (ctor in listOf("(Ljava/lang/String;)V", "(Ljava/io/File;)V", "(Ljava/io/File;I)V", "(Ljava/lang/String;Ljava/nio/charset/Charset;)V")) {
             hooks.add("Ljava/util/zip/ZipFile;-><init>$ctor") { call -> call.replace(null) }
         }
-        hooks.add("Ljava/util/zip/ZipFile;->getEntry(Ljava/lang/String;)Ljava/util/zip/ZipEntry;") { call ->
+        hooks.add("Ljava/util/zip/ZipFile;->getEntry") { call ->
             val name = call.args.getOrNull(0) as? String ?: return@add
             val bytes = app.resourceBytes(name) ?: return@add call.replace(null)
             call.replace(DvmObject(ZIP_ENTRY).apply { fields[ZIP_ENTRY_NAME] = name; fields[ZIP_ENTRY_SIZE] = bytes.size.toLong() })
         }
-        hooks.add("Ljava/util/zip/ZipFile;->getInputStream(Ljava/util/zip/ZipEntry;)Ljava/io/InputStream;") { call ->
+        hooks.add("Ljava/util/zip/ZipFile;->getInputStream") { call ->
             val entry = call.args.getOrNull(0) as? DvmObject ?: return@add
             val name = entry.fields[ZIP_ENTRY_NAME] as? String ?: return@add
             app.resourceBytes(name)?.let { call.replace(ByteArrayInputStream(it)) }
         }
-        hooks.add("Ljava/util/zip/ZipFile;->close()V") { call -> call.replace(null) }
+        hooks.add("Ljava/util/zip/ZipFile;->close") { call -> call.replace(null) }
         hooks.registerMethod(ZIP_ENTRY, "getName") { r, _ -> (r as? DvmObject)?.fields?.get(ZIP_ENTRY_NAME) ?: NotHandled }
         hooks.registerMethod(ZIP_ENTRY, "getSize") { r, _ -> (r as? DvmObject)?.fields?.get(ZIP_ENTRY_SIZE) ?: NotHandled }
     }
