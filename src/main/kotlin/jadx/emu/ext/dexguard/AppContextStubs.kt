@@ -31,6 +31,11 @@ internal class AppContextStubs(private val app: AppInfo, private val profile: De
     }
 
     fun register(hooks: ExtHooks) {
+        // The bundled emu-unsafe policy denies the File-probing family (the filesystem is a
+        // RASP surface); the anti-tamper chain probes its own storage dirs. The stubs answer
+        // the sandbox's truth (real writable dirs) without running the denied host code; the
+        // engine serves these stubs for the reflective dismantle as well.
+        for (m in FILE_PROBES) hooks.registerMethod("Ljava/io/File;", m) { recv, _ -> fileProbe(m, recv) }
         hooks.add(HostShims.METHOD_INVOKE) { call ->
             val symbol = (call.receiver as? DvmMethodHandle)?.symbol ?: return@add
             when {
@@ -60,12 +65,40 @@ internal class AppContextStubs(private val app: AppInfo, private val profile: De
 
     private fun dirValue(name: String): Any? = dirs[name]
 
+    private fun fileProbe(name: String, recv: Any?): Any? {
+        val f = recv as? java.io.File
+        return when (name) {
+            "exists", "canRead", "canWrite", "canExecute" -> f != null
+            "isDirectory" -> f != null
+            "isFile", "isHidden" -> false
+            "length", "lastModified" -> 0L
+            "getAbsolutePath", "getCanonicalPath" -> f?.path ?: ""
+            "getAbsoluteFile", "getCanonicalFile" -> f
+            "getFreeSpace", "getUsableSpace" -> 10_737_418_240L
+            "getTotalSpace" -> 53_687_091_200L
+            "list" -> arrayOfNulls<String>(0)
+            "listFiles" -> arrayOfNulls<Any?>(0)
+            "listRoots" -> arrayOf(java.io.File("/"))
+            "mkdir", "mkdirs", "createNewFile" -> f != null
+            "delete", "renameTo", "setLastModified", "setReadOnly", "setReadable", "setWritable", "setExecutable", "deleteOnExit" -> false
+            else -> UNKNOWN
+        }
+    }
+
     private companion object {
         val APP_GETTERS = mapOf(
             "Landroid/app/ActivityThread;" to setOf("currentApplication", "currentActivityThread"),
             "Landroid/app/AppGlobals;" to setOf("getInitialApplication"),
         )
         val DIR_GETTERS = setOf("getFilesDir", "getCodeCacheDir", "getCacheDir")
+        val FILE_PROBES = setOf(
+            "exists", "isFile", "isDirectory", "isHidden", "canRead", "canWrite", "canExecute",
+            "length", "lastModified", "getAbsolutePath", "getCanonicalPath", "getAbsoluteFile",
+            "getCanonicalFile", "getFreeSpace", "getUsableSpace", "getTotalSpace", "list",
+            "listFiles", "listRoots", "mkdir", "mkdirs", "createNewFile", "delete", "renameTo",
+            "setLastModified", "setReadOnly", "setReadable", "setWritable", "setExecutable",
+            "deleteOnExit",
+        )
         val CONTEXT_CLASSES = listOf(
             "Landroid/content/Context;", "Landroid/content/ContextWrapper;", "Landroid/app/Application;",
             "Landroid/app/Activity;", "Landroid/view/ContextThemeWrapper;",
