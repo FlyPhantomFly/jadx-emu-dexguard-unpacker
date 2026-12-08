@@ -18,7 +18,7 @@ class DexGuardExtension : EmuExtension {
         name = "DexGuard unpacker",
         description = "Unpacks the dex files DexGuard loads at runtime",
         mode = ExtensionMode.ON_DEMAND,
-        requiredEmuVersion = "0.3.0",
+        requiredEmuVersion = "0.4.6",
     )
 
     override fun init(ctx: EmuExtensionContext) {
