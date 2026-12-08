@@ -97,8 +97,17 @@ internal class HiddenDex(
                 return@add
             }
             val symbol = h.symbol ?: return@add
-            val target = call.args.getOrNull(0)?.takeUnless { it == 0 }
-            val args = (call.args.getOrNull(1) as? Array<*>)?.toList() ?: emptyList()
+            // E14: the unmarked null encoding already arrived as null (the engine reads it with
+            // the register mark at the invoke site); a marked Integer 0 is a real boxed zero.
+            val target = call.args.getOrNull(0)
+            val argArr = call.args.getOrNull(1)
+            // E14: a marked non-array in the varargs slot is not the null encoding - decline and
+            // let the engine handle it (it returns Unknown, as before E13).
+            val args = when (argArr) {
+                null -> emptyList()
+                is Array<*> -> argArr.toList()
+                else -> return@add
+            }
             val m = resolve(symbol.declClass, symbol.name, symbol.argTypes) ?: return@add
             // E13: ART's reflective access checks on this path. An Unknown receiver or argument
             // never throws and leaves the call alone (the engine keeps its handling).
@@ -297,10 +306,12 @@ internal class HiddenDex(
      */
     private fun checkReflectAccess(m: DexMethod, receiver: Any?, args: List<Any?>): Boolean {
         if (receiver is UnknownVal || args.any { it is UnknownVal }) return false
-        val recv = if (m.isStatic) null else if (receiver is Int && receiver == 0) null else receiver
+        // E14: the null encoding already arrived as null (the engine's mark-aware read);
+        // a marked Integer 0 receiver is a real boxed zero and gets the assignability check.
+        val recv = if (m.isStatic) null else receiver
         if (!m.isStatic) {
             if (recv == null) throw DvmThrowable("Ljava/lang/NullPointerException;", "reflective invoke of ${m.declClass}->${m.ref.name} on a null receiver")
-            if (!assignableTo(recv, m.declClass)) throw DvmThrowable("Ljava/lang/IllegalArgumentException;", "receiver ${recv?.javaClass?.simpleName} is not assignable to ${m.declClass} for ->${m.ref.name}")
+            if (assignabilityOf(recv, m.declClass) == Assignability.NO) throw DvmThrowable("Ljava/lang/IllegalArgumentException;", "receiver ${recv?.javaClass?.simpleName} is not assignable to ${m.declClass} for ->${m.ref.name}")
         }
         if (args.size != m.ref.argTypes.size) {
             throw DvmThrowable("Ljava/lang/IllegalArgumentException;", "Wrong number of arguments; expected ${m.ref.argTypes.size}, got ${args.size} for ${m.declClass}->${m.ref.name}")
@@ -320,38 +331,82 @@ internal class HiddenDex(
                 }
                 if (!ok) throw DvmThrowable("Ljava/lang/IllegalArgumentException;", "argument $i is ${v.javaClass.simpleName}, expected $t for ${m.declClass}->${m.ref.name}")
             } else if (t.startsWith("L") || t.startsWith("[")) {
-                val ok = when {
-                    t == "Ljava/lang/String;" -> v is String || (v is DvmObject && typeIsOrSuper(v.type, t))
-                    t == "Ljava/lang/Class;" -> v is DvmClass || v is Class<*>
-                    t == "Ljava/lang/Object;" -> true
-                    t.startsWith("[") -> v.javaClass.isArray || v is DvmObject
-                    t.startsWith("L") -> (v as? DvmObject)?.let { typeIsOrSuper(it.type, t) } ?: (v is String || v is DvmClass || v is DvmMethodHandle || v is DvmCtorHandle || v is DvmField || v.javaClass.isArray)
-                    else -> true
+                // E14: throw only on a proven mismatch; an unresolvable chain proceeds
+                if (assignabilityOf(v, t) == Assignability.NO) {
+                    throw DvmThrowable("Ljava/lang/IllegalArgumentException;", "argument $i is not assignable to $t for ${m.declClass}->${m.ref.name}")
                 }
-                if (!ok) throw DvmThrowable("Ljava/lang/IllegalArgumentException;", "argument $i is not assignable to $t for ${m.declClass}->${m.ref.name}")
             }
         }
         return true
     }
 
-    private fun assignableTo(v: Any?, t: String): Boolean = when {
-        t == "Ljava/lang/String;" -> v is String || (v is DvmObject && typeIsOrSuper(v.type, t))
-        t == "Ljava/lang/Class;" -> v is DvmClass || v is Class<*>
-        t == "Ljava/lang/Object;" -> true
-        t.startsWith("[") -> v?.javaClass?.isArray == true || v is DvmObject
-        t.startsWith("L") -> (v as? DvmObject)?.let { typeIsOrSuper(it.type, t) } ?: (v is String || v is DvmClass || v is DvmMethodHandle || v is DvmCtorHandle || v is DvmField || (v != null && v.javaClass.isArray))
-        else -> true
+    /**
+     * E14: three-valued assignability (mirrors the engine's rule): YES/NO are proven only when
+     * every class on the walked chain resolves - from the composite source (hidden dexes
+     * included) or, for classes the composite lacks, from the host JVM. A class missing from
+     * both gives UNKNOWN, and the check proceeds instead of throwing. Superclasses AND
+     * interfaces on both tiers.
+     */
+    private fun assignabilityOf(v: Any?, t: String): Assignability {
+        val start = valueTypeOf(v) ?: return Assignability.UNKNOWN
+        return typeAssignability(start, t)
     }
 
-    private fun typeIsOrSuper(type: String, target: String): Boolean {
-        var cur: String? = type
-        var hops = 0
-        while (cur != null && hops++ < 16) {
-            if (cur == target) return true
-            cur = composite.classInfo(cur)?.superType
+    private fun typeAssignability(start: String, t: String): Assignability {
+        if (t == "Ljava/lang/Object;") return Assignability.YES
+        if (start == t) return Assignability.YES
+        if (t.startsWith("[")) {
+            if (!start.startsWith("[")) return Assignability.NO
+            val ve = start.substring(1); val te = t.substring(1)
+            if (ve.length == 1 && te.length == 1) return if (ve == te) Assignability.YES else Assignability.NO
+            if (ve.length == 1 || te.length == 1) return Assignability.UNKNOWN
+            return typeAssignability(ve, te)
         }
-        return false
+        if (start.startsWith("[")) return Assignability.NO
+        if (start.length == 1 || t.length == 1) return Assignability.UNKNOWN
+        val seen = HashSet<String>()
+        val stack = ArrayDeque<String>()
+        stack.addLast(start)
+        while (stack.isNotEmpty()) {
+            val cur = stack.removeLast()
+            if (!seen.add(cur)) continue
+            if (cur == t) return Assignability.YES
+            val info = composite.classInfo(cur)
+            if (info != null) {
+                info.superType?.let { stack.addLast(it) }
+                info.interfaces.forEach { stack.addLast(it) }
+                continue
+            }
+            val hc = runCatching { jadx.plugins.emu.exec.hostClass(cur) }.getOrNull() ?: return Assignability.UNKNOWN
+            hc.superclass?.let { stack.addLast(hostDesc(it)) }
+            hc.interfaces.forEach { stack.addLast(hostDesc(it)) }
+        }
+        return Assignability.NO
     }
+
+    private fun valueTypeOf(v: Any?): String? = when (v) {
+        is DvmObject -> v.type
+        is DvmClass -> "Ljava/lang/Class;"
+        is DvmMethodHandle -> "Ljava/lang/reflect/Method;"
+        is DvmCtorHandle -> "Ljava/lang/reflect/Constructor;"
+        is DvmField -> "Ljava/lang/reflect/Field;"
+        is String -> "Ljava/lang/String;"
+        is Array<*> -> "[Ljava/lang/Object;"
+        null, is UnknownVal -> null
+        else -> null
+    }
+
+    private fun hostDesc(c: Class<*>): String = when {
+        c.isArray -> "[" + hostDesc(c.componentType)
+        c == java.lang.Void.TYPE -> "V"
+        c == java.lang.Integer.TYPE -> "I"; c == java.lang.Long.TYPE -> "J"; c == java.lang.Boolean.TYPE -> "Z"
+        c == java.lang.Byte.TYPE -> "B"; c == java.lang.Character.TYPE -> "C"; c == java.lang.Short.TYPE -> "S"
+        c == java.lang.Float.TYPE -> "F"; c == java.lang.Double.TYPE -> "D"
+        else -> "L" + c.name.replace('.', '/') + ";"
+    }
+
+    /** E14: the outcome of a proven-or-unknown assignability walk. */
+    private enum class Assignability { YES, NO, UNKNOWN }
 
     private inner class Composite : MethodSource {
         override fun method(classDesc: String, shortId: String): DexMethod? =
