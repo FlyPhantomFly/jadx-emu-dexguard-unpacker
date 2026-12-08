@@ -1,5 +1,6 @@
 package jadx.emu.ext.dexguard
 
+import jadx.plugins.emu.exec.DvmCtorHandle
 import jadx.plugins.emu.exec.runtime.DvmObject
 import java.io.ByteArrayOutputStream
 
@@ -30,6 +31,42 @@ internal class VirtualFs {
     fun put(path: String, bytes: ByteArray) { files[path] = bytes }
 
     fun register(hooks: ExtHooks) {
+        // The reflective Constructor.newInstance path never sees the direct-construction
+        // before-hooks below (there is no invoke-direct instruction), so the write slot opens
+        // here as well. The HiddenDex handler on the same descriptor declines for non-hidden
+        // classes, so this composes with it in any order.
+        hooks.add("Ljava/lang/reflect/Constructor;->newInstance([Ljava/lang/Object;)Ljava/lang/Object;") { call ->
+            val h = call.receiver as? DvmCtorHandle ?: return@add
+            when (h.owner) {
+                "Ljava/io/FileOutputStream;" -> {
+                    val path = when (h.params.firstOrNull()) {
+                        "Ljava/lang/String;" -> call.args.getOrNull(0) as? String
+                        "Ljava/io/File;" -> lastFilePath
+                        else -> null
+                    } ?: "/data/data/app/files/out.bin"
+                    open(path, call.args.getOrNull(1) == true)
+                    call.replace(DvmObject("Ljava/io/FileOutputStream;"))
+                }
+                "Ljava/io/File;" -> {
+                    when (h.params.firstOrNull()) {
+                        "Ljava/lang/String;" -> lastFilePath = call.args.getOrNull(0) as? String
+                        "Ljava/io/File;" -> {
+                            val parent = call.args.getOrNull(0) as? String
+                            val child = call.args.getOrNull(1) as? String
+                            lastFilePath = if (parent.isNullOrEmpty()) child else "$parent/$child"
+                        }
+                    }
+                    call.replace(DvmObject("Ljava/io/File;"))
+                }
+            }
+        }
+        // The reflective dismantle reaches these through the host dispatch's stub consult (the
+        // direct path still goes through the before-hooks below): capture the bytes into the
+        // virtual FS, never touch the host filesystem.
+        hooks.registerMethod("Ljava/io/FileOutputStream;", "write") { _, a -> fosWrite(a) }
+        hooks.registerMethod("Ljava/io/FileOutputStream;", "flush") { _, _ -> null }
+        hooks.registerMethod("Ljava/io/FileOutputStream;", "close") { _, _ -> commit(); null }
+
         // Context.openFileOutput("name", mode) -> a stream bound to <filesDir>/name. The returned value is
         // never used as a real object (writes are intercepted below), so returning null is fine.
         for (cls in CONTEXT_CLASSES) hooks.registerMethod(cls, "openFileOutput") { _, a ->
@@ -94,6 +131,20 @@ internal class VirtualFs {
         val p = curPath; val b = curBuf
         if (p != null && b != null) files[p] = b.toByteArray()
         curPath = null; curBuf = null
+    }
+
+    /** The write variants ([B, [BII, I) unified for the stub handlers; returns null (void). */
+    private fun fosWrite(a: List<Any?>): Any? {
+        val data = a.getOrNull(0) as? ByteArray
+        when {
+            data != null -> {
+                val off = a.getOrNull(1) as? Int ?: 0
+                val len = a.getOrNull(2) as? Int ?: data.size
+                runCatching { curBuf?.write(data, off, len) }
+            }
+            (a.getOrNull(0) as? Int) != null -> curBuf?.write(a.getOrNull(0) as Int)
+        }
+        return null
     }
 
     private companion object {
