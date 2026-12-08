@@ -152,7 +152,7 @@ internal class HiddenDex(
                 if (info != null && info.accessFlags and 0x0400 != 0) {
                     throw DvmThrowable("Ljava/lang/InstantiationException;", "abstract class ${h.owner} cannot be constructed")
                 }
-                if (!checkReflectAccess(init, null, args)) return@add
+                if (!checkReflectAccess(init, null, args, ctor = true)) return@add
             }
             val obj = DvmObject(h.owner)
             vm().invoke(init, args, obj)
@@ -326,12 +326,15 @@ internal class HiddenDex(
      * Integer 0 receiver or argument array is the dalvik null encoding; an Unknown argument never
      * throws.
      */
-    private fun checkReflectAccess(m: DexMethod, receiver: Any?, args: List<Any?>): Boolean {
+    private fun checkReflectAccess(m: DexMethod, receiver: Any?, args: List<Any?>, ctor: Boolean = false): Boolean {
         if (receiver is UnknownVal || args.any { it is UnknownVal }) return false
         // E14: the null encoding already arrived as null (the engine's mark-aware read);
         // a marked Integer 0 receiver is a real boxed zero and gets the assignability check.
-        val recv = if (m.isStatic) null else receiver
-        if (!m.isStatic) {
+        // A CONSTRUCTOR has no receiver argument: the receiver is the object being constructed,
+        // so the receiver checks do not apply (the E13 spec checks the ctor by arity, argument
+        // types and abstractness only).
+        val recv = if (m.isStatic || ctor) null else receiver
+        if (!m.isStatic && !ctor) {
             if (recv == null) throw DvmThrowable("Ljava/lang/NullPointerException;", "reflective invoke of ${m.declClass}->${m.ref.name} on a null receiver")
             if (assignabilityOf(recv, m.declClass) == Assignability.NO) throw DvmThrowable("Ljava/lang/IllegalArgumentException;", "receiver ${recv?.javaClass?.simpleName} is not assignable to ${m.declClass} for ->${m.ref.name}")
         }
