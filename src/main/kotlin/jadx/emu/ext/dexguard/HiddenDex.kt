@@ -78,6 +78,22 @@ internal class HiddenDex(
         // (5) append a dex to an existing loader at runtime (hidden BaseDexClassLoader.addDexPath).
         hooks.add(ADD_DEX_PATH) { call -> (call.args.getOrNull(0) as? String)?.let { loadFromPathSpec(it) } }
 
+        // (6) the SAME loader surface reached REFLECTIVELY: the exact-signature hooks above
+        // only match direct instructions, and a Method.invoke of the loader's handles bypasses
+        // them (the symbol-only decline returned Unknown and the clinit hit the E12-named
+        // walls). Registered last so it runs before the symbol-path hook (newest first).
+        hooks.add("Ljava/lang/reflect/Method;->invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;") { call ->
+            val symbol = (call.receiver as? DvmMethodHandle)?.symbol ?: return@add
+            if (symbol.declClass != DEXFILE) return@add
+            when (symbol.name) {
+                "loadDex", "openDexFile" -> {
+                    (call.args.getOrNull(0) as? String)?.let { loadFromPathSpec(it) }
+                    call.replace(DvmObject(DEXFILE))
+                }
+                "loadClass" -> (call.args.getOrNull(0) as? String)?.let { name -> classNamed(name)?.let { call.replace(it) } }
+            }
+        }
+
         hooks.add("Ljava/lang/ClassLoader;->loadClass(Ljava/lang/String;)Ljava/lang/Class;") { call ->
             if (call.receiver?.let { isLoader(it) } != true) return@add
             val name = call.args.getOrNull(0) as? String ?: return@add
