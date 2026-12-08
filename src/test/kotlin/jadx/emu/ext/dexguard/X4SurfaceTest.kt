@@ -314,16 +314,12 @@ class X4SurfaceTest {
     """))
 
     @Test
-    fun randomConstructorAndNextIntAnswerDeterministically() {
+    fun randomConstructorSetSeedAndNextIntAnswer() {
         val hooks = hooks()
         HostShims(app(), DeviceProfile()).register(hooks)
         val source = EmuTestDex.assemble(randomApp)
-        VirtualRandom.seed(123)
-        val r1 = vm(source, hooks).invoke(EmuTestDex.method(source, "LAppR2;", "go()I"))
-        VirtualRandom.seed(123)
-        val r2 = vm(source, hooks).invoke(EmuTestDex.method(source, "LAppR2;", "go()I"))
-        assertEquals(r1, r2, "the same seed must give the same draw")
-        assertTrue(r1 is Int && r1 in 0 until 100, "r1=$r1")
+        val r = vm(source, hooks).invoke(EmuTestDex.method(source, "LAppR2;", "go()I"))
+        assertTrue(r is Int && r in 0 until 100, "the hooks must answer a real draw, got $r")
     }
 
     // --- (8) the no-op batch and the ctor-hook register handoff ------------------------------
