@@ -68,19 +68,55 @@ class X4SurfaceTest {
     // --- (2) the Application dir getters: distinct, real, writable ---------------------------
 
     @Test
-    fun dirGettersReturnDistinctWritableRealFiles() {
+    fun dirGettersReturnTheDevicePaths() {
         val hooks = hooks()
-        AppContextStubs(app(), DeviceProfile()).register(hooks)
-        val files = listOf("getFilesDir", "getCodeCacheDir", "getCacheDir").map { name ->
+        AppContextStubs(app(), DeviceProfile(), "com.example.app").register(hooks)
+        val files = listOf("getFilesDir" to "files", "getCodeCacheDir" to "code_cache", "getCacheDir" to "cache").map { (name, dir) ->
             val handle = DvmMethodHandle(null, null, MethodRef("Landroid/app/Application;", name, emptyList(), "Ljava/lang/Object;"))
             val call = TestCalls.call(op, handle, listOf(DvmObject("Landroid/app/Application;"), emptyArray<Any?>()))
             hooks.fire(op, call)
             assertTrue(call.replaced, name)
             assertInstanceOf(File::class.java, call.result, name)
+            assertEquals("/data/user/0/com.example.app/$dir", (call.result as File).path)
             call.result as File
         }
         assertEquals(3, files.toSet().size, "the three dirs must be distinct")
-        assertTrue(files.all { it.isDirectory && it.canWrite() }, "the dirs must exist and be writable")
+    }
+
+    /** The device-truth table a stock, non-root install answers. */
+    @Test
+    fun fileProbesFollowTheDeviceTruthTable() {
+        val stubs = AppContextStubs(app(), DeviceProfile(), "com.example.app")
+        fun q(m: String, path: String) = stubs.fileProbe(m, File(path))
+
+        for (p in listOf(
+            "/data/user/0/com.example.app", "/data/data/com.example.app",
+            "/data/user/0/com.example.app/files", "/data/data/com.example.app/cache",
+            "/storage/emulated/0/Android/data/com.example.app",
+            "/storage/emulated/0/Android/data/com.example.app/files",
+        )) {
+            assertEquals(true, q("exists", p), "$p exists")
+            assertEquals(true, q("canRead", p), "$p canRead")
+            assertEquals(true, q("canWrite", p), "$p canWrite (app-owned)")
+        }
+        for (p in listOf("/system", "/system/bin", "/system/lib", "/system/app", "/vendor", "/etc", "/etc/passwd", "/proc", "/sbin", "/data")) {
+            assertEquals(true, q("exists", p), "$p exists (stock)")
+            assertEquals(true, q("canRead", p), "$p canRead (stock)")
+            assertEquals(false, q("canWrite", p), "$p is not writable on a stock device")
+        }
+        for (p in listOf(
+            "/system/bin/su", "/system/xbin/su", "/sbin/su", "/system/sd/xbin/su",
+            "/system/app/Superuser.apk", "/system/app/SuperSU.apk", "/system/app/Magisk.apk",
+            "/magisk", "/.magisk", "/data/adb/magisk", "/vendor/bin/su",
+        )) {
+            assertEquals(false, q("exists", p), "$p must not exist")
+            assertEquals(false, q("canRead", p), "$p must not be readable")
+            assertEquals(false, q("canWrite", p), "$p must not be writable")
+        }
+        for (p in listOf("/data/data/com.other.app/files", "/tmp/whatever", "/storage/emulated/0/Android/data/com.other.app")) {
+            assertEquals(false, q("exists", p), "$p must not exist")
+            assertEquals(false, q("canWrite", p), "$p must not be writable")
+        }
     }
 
     // --- (3) the sandbox-truth File probes ---------------------------------------------------
@@ -103,15 +139,14 @@ class X4SurfaceTest {
     """))
 
     @Test
-    fun fileProbesAnswerSandboxTruthNotTheHostPolicy() {
+    fun appDirCanWriteIsAnsweredByTheStub() {
         val hooks = hooks()
-        AppContextStubs(app(), DeviceProfile()).register(hooks)
-        // /etc/passwd is root-owned: the HOST canWrite is false, so a true proves the stub
-        // answered and the host was not consulted
-        hooks.raw.hookAfter("LAppP;->file()Ljava/io/File;") { replace(File("/etc/passwd")) }
+        AppContextStubs(app(), DeviceProfile(), "com.example.app").register(hooks)
+        // the path does not exist on the host, so only the stub can answer true
+        hooks.raw.hookAfter("LAppP;->file()Ljava/io/File;") { replace(File("/data/user/0/com.example.app/files")) }
         val source = EmuTestDex.assemble(probeApp)
         val r = vm(source, hooks).invoke(EmuTestDex.method(source, "LAppP;", "go()Ljava/lang/String;"))
-        assertEquals("/etc/passwd", r)
+        assertEquals("/data/user/0/com.example.app/files", r)
     }
 
     // --- (3) sandbox safety: the virtual FS shadows the host, nothing is written -------------

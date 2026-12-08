@@ -4,20 +4,20 @@ import jadx.plugins.emu.exec.DvmMethodHandle
 import jadx.plugins.emu.exec.runtime.DvmObject
 import jadx.plugins.emu.exec.runtime.UNKNOWN
 
-internal class AppContextStubs(private val app: AppInfo, private val profile: DeviceProfile) {
+internal class AppContextStubs(private val app: AppInfo, private val profile: DeviceProfile, pkgOverride: String? = null) {
+
+    private val pkg: String = pkgOverride ?: app.packageName ?: "android"
 
     private val context = DvmObject("Landroid/app/Application;")
     private val resources = DvmObject("Landroid/content/res/Resources;")
-    // The anti-tamper paths hash the app's storage dirs AND call the File's own methods on
-    // them (canWrite and friends); the stubs return real (host) java.io.File objects in a
-    // writable temp tree so that dispatch answers natively, the way a fresh-install sandbox's
-    // writable dirs would.
+    // The dir getters answer the DEVICE paths (the loaders hash and probe them). The File
+    // probes answer from the device-truth table below; nothing touches the host filesystem.
     private val dirs: Map<String, java.io.File> by lazy {
-        val root = java.nio.file.Files.createTempDirectory("jadx-emu-dexguard")
+        val base = "/data/user/0/$pkg"
         mapOf(
-            "getFilesDir" to java.io.File(root.toFile(), "files").apply { mkdirs() },
-            "getCodeCacheDir" to java.io.File(root.toFile(), "code_cache").apply { mkdirs() },
-            "getCacheDir" to java.io.File(root.toFile(), "cache").apply { mkdirs() },
+            "getFilesDir" to java.io.File("$base/files"),
+            "getCodeCacheDir" to java.io.File("$base/code_cache"),
+            "getCacheDir" to java.io.File("$base/cache"),
         )
     }
     private val appInfo by lazy {
@@ -65,27 +65,77 @@ internal class AppContextStubs(private val app: AppInfo, private val profile: De
 
     private fun dirValue(name: String): Any? = dirs[name]
 
-    private fun fileProbe(name: String, recv: Any?): Any? {
+    internal fun fileProbe(name: String, recv: Any?): Any? {
         val f = recv as? java.io.File
+        val kind = f?.let { classify(it.path) } ?: Kind.NONE
+        val exists = kind != Kind.NONE
+        val writable = kind == Kind.APP
         return when (name) {
-            "exists", "canRead", "canWrite", "canExecute" -> f != null
-            "isDirectory" -> f != null
+            "exists" -> exists
+            "canRead" -> exists
+            "canWrite" -> writable
+            "canExecute" -> exists && !writable   // stock binaries are executable; app data is not
+            "isDirectory" -> exists
             "isFile", "isHidden" -> false
             "length", "lastModified" -> 0L
             "getAbsolutePath", "getCanonicalPath" -> f?.path ?: ""
             "getAbsoluteFile", "getCanonicalFile" -> f
-            "getFreeSpace", "getUsableSpace" -> 10_737_418_240L
-            "getTotalSpace" -> 53_687_091_200L
+            "getFreeSpace", "getUsableSpace" -> if (writable) 10_737_418_240L else 0L
+            "getTotalSpace" -> if (exists) 53_687_091_200L else 0L
             "list" -> arrayOfNulls<String>(0)
             "listFiles" -> arrayOfNulls<Any?>(0)
             "listRoots" -> arrayOf(java.io.File("/"))
-            "mkdir", "mkdirs", "createNewFile" -> f != null
-            "delete", "renameTo", "setLastModified", "setReadOnly", "setReadable", "setWritable", "setExecutable", "deleteOnExit" -> false
-            else -> UNKNOWN
+            "mkdir", "mkdirs", "createNewFile" -> writable
+            "delete" -> writable
+            else -> false   // renameTo/set*: nothing is changed on the host or in the model
         }
     }
 
+    /** The device-truth table: which kinds of paths a stock, non-root install sees. */
+    private enum class Kind { APP, SYSTEM, NONE }
+
+    private fun classify(path: String): Kind {
+        val p = path.trimEnd('/').ifEmpty { "/" }
+        if (ROOT_PATHS.any { p == it || p.startsWith("$it/") }) return Kind.NONE
+        if (APP_ROOTS.any { p == it || p.startsWith("$it/") }) return Kind.APP
+        // stock trees: the path and everything under it exist; single nodes: only the path
+        // itself (so another app's /data/data/<pkg> is NOT visible to this app)
+        if (SYSTEM_TREES.any { p == it || p.startsWith("$it/") }) return Kind.SYSTEM
+        if (p in SYSTEM_NODES) return Kind.SYSTEM
+        return Kind.NONE
+    }
+
+    private val APP_ROOTS: List<String>
+        get() = listOf(
+            "/data/user/0/$pkg", "/data/data/$pkg",
+            "/storage/emulated/0/Android/data/$pkg", "/sdcard/Android/data/$pkg",
+            "/storage/emulated/0/Android/media/$pkg",
+        )
+
     private companion object {
+        /** Stock system trees: they exist (readable, not writable) with their descendants. */
+        val SYSTEM_TREES = listOf(
+            "/system", "/system/bin", "/system/lib", "/system/lib64", "/system/etc", "/system/app",
+            "/system/priv-app", "/vendor", "/product", "/apex", "/etc", "/proc", "/sys", "/dev",
+            "/sbin",
+        )
+
+        /** Stock single nodes: the path exists, but unrelated children under /data do not. */
+        val SYSTEM_NODES = setOf(
+            "/data", "/data/app", "/data/local", "/data/local/tmp", "/storage", "/storage/emulated",
+            "/storage/emulated/0", "/sdcard", "/mnt", "/init.rc",
+        )
+
+        /** Root/superuser artifacts: a stock, non-root device does not have them. */
+        val ROOT_PATHS = listOf(
+            "/system/bin/su", "/system/xbin/su", "/sbin/su", "/system/sd/xbin/su",
+            "/system/bin/failsafe/su", "/system/xbin/daemonsu", "/system/xbin/sugote",
+            "/su/bin/su", "/data/local/su", "/data/local/bin/su", "/data/local/xbin/su",
+            "/system/app/Superuser.apk", "/system/app/SuperSU.apk", "/system/app/Magisk.apk",
+            "/system/bin/magisk", "/system/xbin/magisk", "/magisk", "/.magisk",
+            "/data/adb/magisk", "/data/adb/su", "/vendor/bin/su",
+        )
+
         val APP_GETTERS = mapOf(
             "Landroid/app/ActivityThread;" to setOf("currentApplication", "currentActivityThread"),
             "Landroid/app/AppGlobals;" to setOf("getInitialApplication"),
