@@ -234,3 +234,29 @@ internal object VirtualClock {
     fun nanoTime(): Long = tick() * 1_000_000L
     fun advance(ms: Long) { if (ms > 0) uptime.addAndGet(ms) }
 }
+
+/**
+ * A deterministic stand-in for java.util.Random: the standard LCG with a fixed seed, so the
+ * "random" values are stable across runs (the host policy denies the real Random - it is in
+ * the bundled emu-unsafe set - and an Unknown in its place feeds anti-tamper arithmetic).
+ * Global state, like [VirtualClock]: the sweeps are single-threaded.
+ */
+internal object VirtualRandom {
+    private const val MULT = 0x5DEECE66DL
+    private const val ADD = 11L
+    private const val MASK = 140737488355199L // 2^48 - 1
+    private var seed = 0x1234ABCDL
+
+    fun seed(s: Long) { seed = (s xor MULT) and MASK }
+    private fun next(bits: Int): Int {
+        seed = (seed * MULT + ADD) and MASK
+        return (seed ushr (48 - bits)).toInt()
+    }
+    fun nextInt(): Int = next(32)
+    fun nextInt(bound: Int): Int = if (bound <= 0) next(32) else next(31) % bound
+    fun nextLong(): Long = (next(32).toLong() shl 32) + next(32)
+    fun nextBoolean(): Boolean = next(1) != 0
+    fun nextFloat(): Float = next(24) / (1 shl 24).toFloat()
+    fun nextDouble(): Double = ((next(26).toLong() shl 27) + next(27)).toDouble() / (1L shl 53)
+    fun nextBytes(b: ByteArray) { for (i in b.indices) b[i] = next(8).toByte() }
+}

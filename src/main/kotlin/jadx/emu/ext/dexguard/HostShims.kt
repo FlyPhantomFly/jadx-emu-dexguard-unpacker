@@ -4,6 +4,7 @@ import jadx.plugins.emu.exec.DvmClass
 import jadx.plugins.emu.exec.DvmField
 import jadx.plugins.emu.exec.DvmMethodHandle
 import jadx.plugins.emu.exec.NotHandled
+import jadx.plugins.emu.exec.DvmCtorHandle
 import jadx.plugins.emu.exec.runtime.DvmObject
 import java.io.ByteArrayInputStream
 
@@ -32,6 +33,33 @@ internal class HostShims(private val app: AppInfo, private val profile: DevicePr
         }
         hooks.registerMethod("Landroid/app/ActivityManager;", "isUserAMonkey") { _, _ -> false }
         hooks.registerMethod("Landroid/os/Debug;", "threadCpuTimeNanos") { _, _ -> VirtualClock.nanoTime() }
+
+        // A deterministic Random: the host policy denies java.util.Random (emu-unsafe) and an
+        // Unknown in its place feeds the anti-tamper arithmetic. Name-only keys (the
+        // Object-return placeholder); the ctor covers both the direct instruction and a
+        // Method.invoke of the handle (the engine's consult passes (target, varargs)).
+        hooks.add("Ljava/util/Random;-><init>") { call ->
+            (call.args.getOrNull(0) as? Long)?.let { VirtualRandom.seed(it) }
+            call.replace(DvmObject("Ljava/util/Random;"))
+        }
+        hooks.add("Ljava/lang/reflect/Constructor;->newInstance([Ljava/lang/Object;)Ljava/lang/Object;") { call ->
+            val h = call.receiver as? DvmCtorHandle ?: return@add
+            if (h.owner != "Ljava/util/Random;") return@add
+            val inner = (call.args.getOrNull(0) as? Array<*>)?.toList()
+                ?: ((call.args.getOrNull(1) as? Array<*>)?.toList() ?: emptyList())
+            (inner.getOrNull(0) as? Long)?.let { VirtualRandom.seed(it) }
+            call.replace(DvmObject("Ljava/util/Random;"))
+        }
+        hooks.registerMethod("Ljava/util/Random;", "nextInt") { _, a ->
+            (a.getOrNull(0) as? Int)?.let { VirtualRandom.nextInt(it) } ?: VirtualRandom.nextInt()
+        }
+        hooks.registerMethod("Ljava/util/Random;", "nextLong") { _, _ -> VirtualRandom.nextLong() }
+        hooks.registerMethod("Ljava/util/Random;", "nextBoolean") { _, _ -> VirtualRandom.nextBoolean() }
+        hooks.registerMethod("Ljava/util/Random;", "nextFloat") { _, _ -> VirtualRandom.nextFloat() }
+        hooks.registerMethod("Ljava/util/Random;", "nextDouble") { _, _ -> VirtualRandom.nextDouble() }
+        hooks.registerMethod("Ljava/util/Random;", "nextBytes") { _, a ->
+            (a.getOrNull(0) as? ByteArray)?.let { VirtualRandom.nextBytes(it) }; null
+        }
 
         // Settings.Secure.getString(cr, "android_id") and friends
         for (cls in listOf("Landroid/provider/Settings\$Secure;", "Landroid/provider/Settings\$System;", "Landroid/provider/Settings\$Global;")) {
