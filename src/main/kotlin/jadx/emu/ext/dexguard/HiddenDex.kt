@@ -85,12 +85,15 @@ internal class HiddenDex(
         hooks.add("Ljava/lang/reflect/Method;->invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;") { call ->
             val symbol = (call.receiver as? DvmMethodHandle)?.symbol ?: return@add
             if (symbol.declClass != DEXFILE) return@add
+            // the outer invoke's args are (target, varargs) - the loadDex/loadClass arguments
+            // are inside the varargs array
+            val inner = (call.args.getOrNull(1) as? Array<*>)?.toList() ?: emptyList()
             when (symbol.name) {
                 "loadDex", "openDexFile" -> {
-                    (call.args.getOrNull(0) as? String)?.let { loadFromPathSpec(it) }
+                    (inner.getOrNull(0) as? String)?.let { loadFromPathSpec(it) }
                     call.replace(DvmObject(DEXFILE))
                 }
-                "loadClass" -> (call.args.getOrNull(0) as? String)?.let { name -> classNamed(name)?.let { call.replace(it) } }
+                "loadClass" -> (inner.getOrNull(0) as? String)?.let { name -> classNamed(name)?.let { call.replace(it) } }
             }
         }
 
