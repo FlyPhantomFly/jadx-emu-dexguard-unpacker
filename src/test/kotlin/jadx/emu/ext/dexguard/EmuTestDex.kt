@@ -50,6 +50,24 @@ internal object EmuTestDex {
     fun method(source: DexInputSource, cls: String, shortId: String): DexMethod =
         source.method(cls, shortId) ?: error("no method $cls->$shortId")
 
+    /** Assembles the smali to a dex and returns its BYTES (a payload for the loader surface). */
+    fun bytes(vararg classes: String): ByteArray {
+        val builder = DexBuilder(Opcodes.forApi(API))
+        for (source in classes) {
+            val lexer = smaliFlexLexer(StringReader(source), API)
+            lexer.setSourceFile(File("test.smali"))
+            val parser = smaliParser(CommonTokenStream(lexer)).apply {
+                setVerboseErrors(true); setAllowOdex(false); setApiLevel(API)
+            }
+            val result = parser.smali_file()
+            val walker = smaliTreeWalker(CommonTreeNodeStream(result.tree).apply { tokenStream = parser.tokenStream })
+            walker.setApiLevel(API); walker.setDexBuilder(builder); walker.smali_file()
+        }
+        val f = Files.createTempFile("payload", ".dex").toFile()
+        builder.writeTo(FileDataStore(f))
+        return f.readBytes()
+    }
+
     fun cls(name: String, body: String, superType: String = "Ljava/lang/Object;"): String =
         ".class public $name\n.super $superType\n$body\n"
 

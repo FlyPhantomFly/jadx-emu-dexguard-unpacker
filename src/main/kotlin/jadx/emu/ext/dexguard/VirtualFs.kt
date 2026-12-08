@@ -37,22 +37,25 @@ internal class VirtualFs {
         // classes, so this composes with it in any order.
         hooks.add("Ljava/lang/reflect/Constructor;->newInstance([Ljava/lang/Object;)Ljava/lang/Object;") { call ->
             val h = call.receiver as? DvmCtorHandle ?: return@add
+            // Constructor.newInstance has ONE parameter: the varargs array. The arguments live
+            // inside it (the outer invoke's args are just that array - there is no target).
+            val inner = (call.args.getOrNull(0) as? Array<*>)?.toList() ?: emptyList()
             when (h.owner) {
                 "Ljava/io/FileOutputStream;" -> {
                     val path = when (h.params.firstOrNull()) {
-                        "Ljava/lang/String;" -> call.args.getOrNull(0) as? String
+                        "Ljava/lang/String;" -> inner.getOrNull(0) as? String
                         "Ljava/io/File;" -> lastFilePath
                         else -> null
                     } ?: "/data/data/app/files/out.bin"
-                    open(path, call.args.getOrNull(1) == true)
+                    open(path, inner.getOrNull(1) == true)
                     call.replace(DvmObject("Ljava/io/FileOutputStream;"))
                 }
                 "Ljava/io/File;" -> {
                     when (h.params.firstOrNull()) {
-                        "Ljava/lang/String;" -> lastFilePath = call.args.getOrNull(0) as? String
+                        "Ljava/lang/String;" -> lastFilePath = inner.getOrNull(0) as? String
                         "Ljava/io/File;" -> {
-                            val parent = call.args.getOrNull(0) as? String
-                            val child = call.args.getOrNull(1) as? String
+                            val parent = lastFilePath
+                            val child = inner.getOrNull(1) as? String
                             lastFilePath = if (parent.isNullOrEmpty()) child else "$parent/$child"
                         }
                     }
