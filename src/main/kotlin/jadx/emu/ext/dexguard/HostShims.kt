@@ -60,6 +60,26 @@ internal class HostShims(private val app: AppInfo, private val profile: DevicePr
         hooks.registerMethod("Ljava/util/Random;", "nextBytes") { _, a ->
             (a.getOrNull(0) as? ByteArray)?.let { VirtualRandom.nextBytes(it) }; null
         }
+        hooks.registerMethod("Ljava/util/Random;", "setSeed") { _, _ -> null }
+
+        // The emulated objects' chain-bottom: a super() call to Object.<init> on a DvmObject
+        // receiver cannot be served by the host dispatch (the receiver is not a host object)
+        // and is a no-op semantically.
+        hooks.add("Ljava/lang/Object;-><init>") { call -> call.replace(null) }
+
+        // Stream close on an emulated wrapper: no host state to release.
+        hooks.add("Ljava/io/FilterInputStream;->close") { call -> call.replace(null) }
+
+        // ThreadLocal on the single emulated thread: a null-backed stub (the app checks).
+        hooks.add("Ljava/lang/ThreadLocal;-><init>") { call ->
+            call.replace(DvmObject("Ljava/lang/ThreadLocal;").apply { fields["Ljava/lang/ThreadLocal;.value"] = null })
+        }
+        hooks.registerMethod("Ljava/lang/ThreadLocal;", "get") { recv, _ ->
+            (recv as? DvmObject)?.fields?.get("Ljava/lang/ThreadLocal;.value")
+        }
+        hooks.registerMethod("Ljava/lang/ThreadLocal;", "set") { recv, a ->
+            (recv as? DvmObject)?.fields?.set("Ljava/lang/ThreadLocal;.value", a.getOrNull(0)); null
+        }
 
         // Settings.Secure.getString(cr, "android_id") and friends
         for (cls in listOf("Landroid/provider/Settings\$Secure;", "Landroid/provider/Settings\$System;", "Landroid/provider/Settings\$Global;")) {
