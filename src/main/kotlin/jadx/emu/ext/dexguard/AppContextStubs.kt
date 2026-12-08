@@ -8,6 +8,10 @@ internal class AppContextStubs(private val app: AppInfo, private val profile: De
 
     private val context = DvmObject("Landroid/app/Application;")
     private val resources = DvmObject("Landroid/content/res/Resources;")
+    // the anti-tamper paths hash the app's storage dirs; three stable, distinct File objects
+    private val filesDir = DvmObject("Ljava/io/File;")
+    private val codeCacheDir = DvmObject("Ljava/io/File;")
+    private val cacheDir = DvmObject("Ljava/io/File;")
     private val appInfo by lazy {
         DvmObject("Landroid/content/pm/ApplicationInfo;").apply {
             fields["Landroid/content/pm/ApplicationInfo;.targetSdkVersion"] = profile.targetSdk
@@ -21,7 +25,12 @@ internal class AppContextStubs(private val app: AppInfo, private val profile: De
     fun register(hooks: ExtHooks) {
         hooks.add(HostShims.METHOD_INVOKE) { call ->
             val symbol = (call.receiver as? DvmMethodHandle)?.symbol ?: return@add
-            if (symbol.name in APP_GETTERS[symbol.declClass].orEmpty()) call.replace(context)
+            when {
+                symbol.name in APP_GETTERS[symbol.declClass].orEmpty() -> call.replace(context)
+                // E14 bisect: the ptc anti-tamper wall fed on these three returning Unknown
+                symbol.declClass == "Landroid/app/Application;" && symbol.name in DIR_GETTERS ->
+                    call.replace(dirValue(symbol.name))
+            }
         }
         for (cls in CONTEXT_CLASSES) {
             hooks.registerMethod(cls, "getApplicationContext") { _, _ -> context }
@@ -41,11 +50,18 @@ internal class AppContextStubs(private val app: AppInfo, private val profile: De
         return app.string(id) ?: UNKNOWN
     }
 
+    private fun dirValue(name: String): Any? = when (name) {
+        "getFilesDir" -> filesDir
+        "getCodeCacheDir" -> codeCacheDir
+        else -> cacheDir
+    }
+
     private companion object {
         val APP_GETTERS = mapOf(
             "Landroid/app/ActivityThread;" to setOf("currentApplication", "currentActivityThread"),
             "Landroid/app/AppGlobals;" to setOf("getInitialApplication"),
         )
+        val DIR_GETTERS = setOf("getFilesDir", "getCodeCacheDir", "getCacheDir")
         val CONTEXT_CLASSES = listOf(
             "Landroid/content/Context;", "Landroid/content/ContextWrapper;", "Landroid/app/Application;",
             "Landroid/app/Activity;", "Landroid/view/ContextThemeWrapper;",
