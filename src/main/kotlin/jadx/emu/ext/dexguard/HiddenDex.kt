@@ -75,7 +75,9 @@ internal class HiddenDex(
         hooks.add(DEXFILE_LOADCLASS) { call ->
             (call.args.getOrNull(0) as? String)?.let { name -> classNamed(name)?.let { call.replace(it) } }
         }
-        hooks.add("Ldalvik/system/DexFile;->close()V") { call -> call.replace(null) }
+        // name-only: the symbol-only handles carry Object as the return type, so an
+        // exact-signature key would never match through the reflective dismantle
+        hooks.add("Ldalvik/system/DexFile;->close") { call -> call.replace(null) }
         // (5) append a dex to an existing loader at runtime (hidden BaseDexClassLoader.addDexPath).
         hooks.add(ADD_DEX_PATH) { call -> (call.args.getOrNull(0) as? String)?.let { loadFromPathSpec(it) } }
 
