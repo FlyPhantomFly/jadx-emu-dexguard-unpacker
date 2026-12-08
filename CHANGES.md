@@ -1,5 +1,9 @@
 # Changes
 
+## 2.3.1
+
+The METHOD_INVOKE symbol path and Constructor.newInstance now apply ART's reflective access checks before running the target: a null receiver for an instance method throws NullPointerException, a wrong argument count throws IllegalArgumentException ("Wrong number of arguments; expected N, got M"), a null or unconvertible box for a primitive parameter throws IllegalArgumentException, a non-null argument not assignable to its reference parameter throws IllegalArgumentException, and Constructor.newInstance on an abstract class throws InstantiationException. The errors are DvmThrowable, so an emulated try/catch sees them exactly as ART's do; an Unknown receiver or argument never throws and leaves the call to the engine. Constructor.newInstance now picks the constructor by the handle's exact parameter types only (the same-arity fallback built the wrong object). Before, a reflective invoke ran the target with whatever argument count arrived, which let the FaceTec loader take a branch the app never takes and abort its initializer. Needs jadx-emu 0.4.6 (the engine applies the same checks on its own reflective path). The 2026-11-30 engine pin move to 0.4.4 was not recorded in 2.3.0.
+
 ## 2.3.0
 
 The native backend path works again — through the engine's backend registry instead of the removed in-repo adapter.

@@ -12,7 +12,9 @@ import jadx.plugins.emu.exec.NativeBridge as EngineNativeBridge
 import jadx.plugins.emu.exec.Vm
 import jadx.plugins.emu.exec.input.DexInputSource
 import jadx.plugins.emu.exec.model.DexMethod
+import jadx.plugins.emu.exec.runtime.DvmThrowable
 import jadx.plugins.emu.exec.runtime.DvmObject
+import jadx.plugins.emu.exec.runtime.UnknownVal
 import org.slf4j.Logger
 import java.nio.ByteBuffer
 import java.nio.file.Files
@@ -98,6 +100,10 @@ internal class HiddenDex(
             val target = call.args.getOrNull(0)?.takeUnless { it == 0 }
             val args = (call.args.getOrNull(1) as? Array<*>)?.toList() ?: emptyList()
             val m = resolve(symbol.declClass, symbol.name, symbol.argTypes) ?: return@add
+            // E13: ART's reflective access checks on this path. An Unknown receiver or argument
+            // never throws and leaves the call alone (the engine keeps its handling).
+            val unknown = target is UnknownVal || args.any { it is UnknownVal }
+            if (!unknown && !checkReflectAccess(m, target, args)) return@add
             call.replace(vm().invoke(m, args, if (m.isStatic) null else target))
         }
         hooks.add(CTOR_NEW_INSTANCE) { call ->
@@ -105,8 +111,18 @@ internal class HiddenDex(
             if (!isHidden(h.owner)) return@add
             val args = (call.args.getOrNull(0) as? Array<*>)?.toList() ?: emptyList()
             val cands = composite.methodsByName(h.owner, "<init>")
-            val init = cands.firstOrNull { it.ref.argTypes == h.params } ?: cands.firstOrNull { it.ref.argTypes.size == args.size }
-            if (init == null) return@add
+            // E13: the exact parameter types only - the same-arity fallback built the wrong object.
+            val init = cands.firstOrNull { it.ref.argTypes == h.params } ?: return@add
+            // E13: an abstract class throws InstantiationException; the arity and argument types
+            // are checked like Method.invoke's. An Unknown argument never throws.
+            val unknown = args.any { it is UnknownVal }
+            if (!unknown) {
+                val info = composite.classInfo(h.owner)
+                if (info != null && info.accessFlags and 0x0400 != 0) {
+                    throw DvmThrowable("Ljava/lang/InstantiationException;", "abstract class ${h.owner} cannot be constructed")
+                }
+                if (!checkReflectAccess(init, null, args)) return@add
+            }
             val obj = DvmObject(h.owner)
             vm().invoke(init, args, obj)
             call.replace(obj)
@@ -270,6 +286,72 @@ internal class HiddenDex(
     }
 
     private fun key(bytes: ByteArray): String = DexBytes.sha256(bytes)
+
+
+    /**
+     * E13: ART's reflective access checks for one resolved method and a reflective argument list.
+     * Throws the ART error as a DvmThrowable (the hook machinery rethrows it to the emulated
+     * try/catch). Returns false when the caller should leave the call alone. At this boundary an
+     * Integer 0 receiver or argument array is the dalvik null encoding; an Unknown argument never
+     * throws.
+     */
+    private fun checkReflectAccess(m: DexMethod, receiver: Any?, args: List<Any?>): Boolean {
+        if (receiver is UnknownVal || args.any { it is UnknownVal }) return false
+        val recv = if (m.isStatic) null else if (receiver is Int && receiver == 0) null else receiver
+        if (!m.isStatic) {
+            if (recv == null) throw DvmThrowable("Ljava/lang/NullPointerException;", "reflective invoke of ${m.declClass}->${m.ref.name} on a null receiver")
+            if (!assignableTo(recv, m.declClass)) throw DvmThrowable("Ljava/lang/IllegalArgumentException;", "receiver ${recv?.javaClass?.simpleName} is not assignable to ${m.declClass} for ->${m.ref.name}")
+        }
+        if (args.size != m.ref.argTypes.size) {
+            throw DvmThrowable("Ljava/lang/IllegalArgumentException;", "Wrong number of arguments; expected ${m.ref.argTypes.size}, got ${args.size} for ${m.declClass}->${m.ref.name}")
+        }
+        m.ref.argTypes.forEachIndexed { i, t ->
+            val v = args[i]
+            if (v is UnknownVal) return false
+            if (v == null) {
+                if (t.length == 1 && t != "V") throw DvmThrowable("Ljava/lang/IllegalArgumentException;", "argument $i for primitive $t of ${m.declClass}->${m.ref.name} is null")
+                return@forEachIndexed
+            }
+            if (t.length == 1 && t != "V") {
+                val ok = when (t) {
+                    "I" -> v is Int; "J" -> v is Long; "Z" -> v is Boolean; "B" -> v is Byte
+                    "S" -> v is Short; "C" -> v is Char; "F" -> v is Float; "D" -> v is Double
+                    else -> true
+                }
+                if (!ok) throw DvmThrowable("Ljava/lang/IllegalArgumentException;", "argument $i is ${v.javaClass.simpleName}, expected $t for ${m.declClass}->${m.ref.name}")
+            } else if (t.startsWith("L") || t.startsWith("[")) {
+                val ok = when {
+                    t == "Ljava/lang/String;" -> v is String || (v is DvmObject && typeIsOrSuper(v.type, t))
+                    t == "Ljava/lang/Class;" -> v is DvmClass || v is Class<*>
+                    t == "Ljava/lang/Object;" -> true
+                    t.startsWith("[") -> v.javaClass.isArray || v is DvmObject
+                    t.startsWith("L") -> (v as? DvmObject)?.let { typeIsOrSuper(it.type, t) } ?: (v is String || v is DvmClass || v is DvmMethodHandle || v is DvmCtorHandle || v is DvmField || v.javaClass.isArray)
+                    else -> true
+                }
+                if (!ok) throw DvmThrowable("Ljava/lang/IllegalArgumentException;", "argument $i is not assignable to $t for ${m.declClass}->${m.ref.name}")
+            }
+        }
+        return true
+    }
+
+    private fun assignableTo(v: Any?, t: String): Boolean = when {
+        t == "Ljava/lang/String;" -> v is String || (v is DvmObject && typeIsOrSuper(v.type, t))
+        t == "Ljava/lang/Class;" -> v is DvmClass || v is Class<*>
+        t == "Ljava/lang/Object;" -> true
+        t.startsWith("[") -> v?.javaClass?.isArray == true || v is DvmObject
+        t.startsWith("L") -> (v as? DvmObject)?.let { typeIsOrSuper(it.type, t) } ?: (v is String || v is DvmClass || v is DvmMethodHandle || v is DvmCtorHandle || v is DvmField || (v != null && v.javaClass.isArray))
+        else -> true
+    }
+
+    private fun typeIsOrSuper(type: String, target: String): Boolean {
+        var cur: String? = type
+        var hops = 0
+        while (cur != null && hops++ < 16) {
+            if (cur == target) return true
+            cur = composite.classInfo(cur)?.superType
+        }
+        return false
+    }
 
     private inner class Composite : MethodSource {
         override fun method(classDesc: String, shortId: String): DexMethod? =

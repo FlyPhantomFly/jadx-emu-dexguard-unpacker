@@ -9,7 +9,7 @@ import jadx.plugins.emu.exec.NativeBridge as EngineNativeBridge
 import java.io.File
 import java.nio.file.Files
 
-const val DEXGUARD_UNPACKER_VERSION = "2.3.0"
+const val DEXGUARD_UNPACKER_VERSION = "2.3.1"
 
 class DexGuardExtension : EmuExtension {
 
