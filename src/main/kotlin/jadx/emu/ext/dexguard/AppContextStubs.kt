@@ -8,10 +8,18 @@ internal class AppContextStubs(private val app: AppInfo, private val profile: De
 
     private val context = DvmObject("Landroid/app/Application;")
     private val resources = DvmObject("Landroid/content/res/Resources;")
-    // the anti-tamper paths hash the app's storage dirs; three stable, distinct File objects
-    private val filesDir = DvmObject("Ljava/io/File;")
-    private val codeCacheDir = DvmObject("Ljava/io/File;")
-    private val cacheDir = DvmObject("Ljava/io/File;")
+    // The anti-tamper paths hash the app's storage dirs AND call the File's own methods on
+    // them (canWrite and friends); the stubs return real (host) java.io.File objects in a
+    // writable temp tree so that dispatch answers natively, the way a fresh-install sandbox's
+    // writable dirs would.
+    private val dirs: Map<String, java.io.File> by lazy {
+        val root = java.nio.file.Files.createTempDirectory("jadx-emu-dexguard")
+        mapOf(
+            "getFilesDir" to java.io.File(root.toFile(), "files").apply { mkdirs() },
+            "getCodeCacheDir" to java.io.File(root.toFile(), "code_cache").apply { mkdirs() },
+            "getCacheDir" to java.io.File(root.toFile(), "cache").apply { mkdirs() },
+        )
+    }
     private val appInfo by lazy {
         DvmObject("Landroid/content/pm/ApplicationInfo;").apply {
             fields["Landroid/content/pm/ApplicationInfo;.targetSdkVersion"] = profile.targetSdk
@@ -50,11 +58,7 @@ internal class AppContextStubs(private val app: AppInfo, private val profile: De
         return app.string(id) ?: UNKNOWN
     }
 
-    private fun dirValue(name: String): Any? = when (name) {
-        "getFilesDir" -> filesDir
-        "getCodeCacheDir" -> codeCacheDir
-        else -> cacheDir
-    }
+    private fun dirValue(name: String): Any? = dirs[name]
 
     private companion object {
         val APP_GETTERS = mapOf(
