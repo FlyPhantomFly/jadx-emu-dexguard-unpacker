@@ -72,9 +72,11 @@ internal class AppContextStubs(private val app: AppInfo, private val profile: De
         val kind = f?.let { classify(it.path) } ?: Kind.NONE
         val exists = kind != Kind.NONE
         val writable = kind == Kind.APP
+        // /data and its system subdirectories are 0711/0771: an app can traverse but not list
+        val readable = kind == Kind.APP || kind == Kind.SYSTEM
         return when (name) {
             "exists" -> exists
-            "canRead" -> exists
+            "canRead" -> readable
             "canWrite" -> writable
             "canExecute" -> exists && !writable   // stock binaries are executable; app data is not
             "isDirectory" -> exists
@@ -94,16 +96,18 @@ internal class AppContextStubs(private val app: AppInfo, private val profile: De
     }
 
     /** The device-truth table: which kinds of paths a stock, non-root install sees. */
-    private enum class Kind { APP, SYSTEM, NONE }
+    private enum class Kind { APP, SYSTEM, DATA, NONE }
 
     private fun classify(path: String): Kind {
         val p = path.trimEnd('/').ifEmpty { "/" }
         if (ROOT_PATHS.any { p == it || p.startsWith("$it/") }) return Kind.NONE
         if (APP_ROOTS.any { p == it || p.startsWith("$it/") }) return Kind.APP
+        // /sbin is not on a stock modern device (system-as-root since Android 10)
+        if (p == "/sbin" || p.startsWith("/sbin/")) return if (profile.sdkInt < 29) Kind.SYSTEM else Kind.NONE
         // stock trees: the path and everything under it exist; single nodes: only the path
         // itself (so another app's /data/data/<pkg> is NOT visible to this app)
         if (SYSTEM_TREES.any { p == it || p.startsWith("$it/") }) return Kind.SYSTEM
-        if (p in SYSTEM_NODES) return Kind.SYSTEM
+        if (p in DATA_NODES) return Kind.DATA
         return Kind.NONE
     }
 
@@ -119,13 +123,16 @@ internal class AppContextStubs(private val app: AppInfo, private val profile: De
         val SYSTEM_TREES = listOf(
             "/system", "/system/bin", "/system/lib", "/system/lib64", "/system/etc", "/system/app",
             "/system/priv-app", "/vendor", "/product", "/apex", "/etc", "/proc", "/sys", "/dev",
-            "/sbin",
+        )
+
+        /** /data nodes: they exist, but an app cannot read/list them (0711/0771). */
+        val DATA_NODES = setOf(
+            "/data", "/data/app", "/data/local", "/data/local/tmp",
         )
 
         /** Stock single nodes: the path exists, but unrelated children under /data do not. */
         val SYSTEM_NODES = setOf(
-            "/data", "/data/app", "/data/local", "/data/local/tmp", "/storage", "/storage/emulated",
-            "/storage/emulated/0", "/sdcard", "/mnt", "/init.rc",
+            "/storage", "/storage/emulated", "/storage/emulated/0", "/sdcard", "/mnt", "/init.rc",
         )
 
         /** Root/superuser artifacts: a stock, non-root device does not have them. */

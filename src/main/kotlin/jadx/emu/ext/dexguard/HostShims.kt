@@ -98,7 +98,7 @@ internal class HostShims(private val app: AppInfo, private val profile: DevicePr
         }
     }
 
-    private fun buildFieldValue(declClass: String, name: String): Any? = when (declClass) {
+    internal fun buildFieldValue(declClass: String, name: String): Any? = when (declClass) {
         "Landroid/os/Build;" -> when (name) {
             "MODEL" -> profile.model; "MANUFACTURER" -> profile.manufacturer; "BRAND" -> profile.brand
             "DEVICE" -> profile.device; "PRODUCT" -> profile.product; "HARDWARE" -> profile.hardware

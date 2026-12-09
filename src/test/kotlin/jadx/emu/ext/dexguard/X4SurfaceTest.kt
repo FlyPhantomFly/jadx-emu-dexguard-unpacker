@@ -105,7 +105,7 @@ class X4SurfaceTest {
             assertEquals(true, q("canRead", p), "$p canRead")
             assertEquals(true, q("canWrite", p), "$p canWrite (app-owned)")
         }
-        for (p in listOf("/system", "/system/bin", "/system/lib", "/system/app", "/vendor", "/etc", "/etc/passwd", "/proc", "/sbin", "/data")) {
+        for (p in listOf("/system", "/system/bin", "/system/lib", "/system/app", "/vendor", "/etc", "/etc/passwd", "/proc")) {
             assertEquals(true, q("exists", p), "$p exists (stock)")
             assertEquals(true, q("canRead", p), "$p canRead (stock)")
             assertEquals(false, q("canWrite", p), "$p is not writable on a stock device")
@@ -119,6 +119,18 @@ class X4SurfaceTest {
             assertEquals(false, q("canRead", p), "$p must not be readable")
             assertEquals(false, q("canWrite", p), "$p must not be writable")
         }
+        // /data exists but an app cannot read it (0711); /sbin exists only on an old SDK
+        assertEquals(true, q("exists", "/data"), "/data exists")
+        assertEquals(false, q("canRead", "/data"), "/data is not app-readable")
+        assertEquals(false, q("canWrite", "/data"), "/data is not app-writable")
+        assertEquals(false, q("exists", "/sbin"), "/sbin is absent on the emulated API 33")
+        val api28 = AppContextStubs(app(), DeviceProfile(sdkInt = 28), "com.example.app")
+        assertEquals(true, api28.fileProbe("exists", File("/sbin")), "/sbin exists on API 28")
+        assertEquals(true, api28.fileProbe("canRead", File("/sbin")), "/sbin is readable on API 28")
+        assertEquals(false, api28.fileProbe("canWrite", File("/sbin")), "/sbin is not writable")
+        // Build.TAGS answers release-keys
+        assertEquals("release-keys", DeviceProfile().tags)
+        assertEquals("release-keys", HostShims(app(), DeviceProfile()).buildFieldValue("Landroid/os/Build;", "TAGS"))
         for (p in listOf("/data/data/com.other.app/files", "/tmp/whatever", "/storage/emulated/0/Android/data/com.other.app")) {
             assertEquals(false, q("exists", p), "$p must not exist")
             assertEquals(false, q("canWrite", p), "$p must not be writable")
