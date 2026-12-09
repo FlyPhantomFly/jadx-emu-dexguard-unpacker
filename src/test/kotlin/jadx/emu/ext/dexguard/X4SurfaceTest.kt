@@ -68,6 +68,12 @@ class X4SurfaceTest {
     // --- (2) the Application dir getters: distinct, real, writable ---------------------------
 
     @Test
+    fun constructionDoesNotTouchTheJadxRoot() {
+        // extension init runs before the jadx root exists; nothing may read app.packageName yet
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow { AppContextStubs(app(), DeviceProfile()) }
+    }
+
+    @Test
     fun dirGettersReturnTheDevicePaths() {
         val hooks = hooks()
         AppContextStubs(app(), DeviceProfile(), "com.example.app").register(hooks)

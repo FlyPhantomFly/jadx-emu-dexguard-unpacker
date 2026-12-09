@@ -6,7 +6,9 @@ import jadx.plugins.emu.exec.runtime.UNKNOWN
 
 internal class AppContextStubs(private val app: AppInfo, private val profile: DeviceProfile, pkgOverride: String? = null) {
 
-    private val pkg: String = pkgOverride ?: app.packageName ?: "android"
+    // lazy: app.packageName reads the jadx root, which does not exist yet while the extension
+    // initializes; the first dir/probe use happens during a run, when it does
+    private val pkg: String by lazy { pkgOverride ?: app.packageName ?: "android" }
 
     private val context = DvmObject("Landroid/app/Application;")
     private val resources = DvmObject("Landroid/content/res/Resources;")
