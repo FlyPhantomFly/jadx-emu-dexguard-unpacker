@@ -37,6 +37,10 @@ internal class Unpacker(
     // Runs are serialized: concurrent VMs share one Hooks registry and the recovered-dex state, so
     // overlapping clicks previously raced. One worker thread + a cancellable Future fixes it.
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "dexguard-unpacker").apply { isDaemon = true } }
+
+    // One process per run: all entry points share this VM, so each initializer runs at most once.
+    // It is reset by startRun(), and the stalled-initializer state is kept inside the VM.
+    private val entryVm = Reused { newEntryVm() }
     @Volatile private var current: Future<*>? = null
 
     // Fingerprint of DexGuard's native "return to Java" routine in the APK's arm64 libraries.
@@ -162,7 +166,8 @@ internal class Unpacker(
         val m = shortId?.let { ctx.emu.source.method(desc, it) }
         if (m != null) {
             Telemetry.event("entrypoint", "$desc#$shortId (selected)")
-            run(m, defaultArgsFor(m))
+            val vm = entryVm.get()
+            run(vm, m, defaultArgsFor(m))
         } else {
             ctx.log.info("could not resolve the selected method; running class entry points instead")
             runEntryPoints(desc)
@@ -174,12 +179,13 @@ internal class Unpacker(
     /** Runs <clinit> plus the common runtime entry points DexGuard decrypts from. */
     private fun runEntryPoints(desc: String): Boolean {
         var any = false
+        val vm = entryVm.get()
         for (shortId in ENTRY_POINTS) {
             if (cancelled || pastDeadline()) break
             val m = ctx.emu.source.method(desc, shortId) ?: continue
             any = true
             Telemetry.event("entrypoint", "$desc#$shortId")
-            run(m, defaultArgsFor(m))
+            run(vm, m, defaultArgsFor(m))
         }
         return any
     }
@@ -350,6 +356,7 @@ internal class Unpacker(
     }
 
     private fun startRun() {
+        entryVm.reset()
         pending.clear()
         visited.clear()
         deadlineMs = 0L
@@ -380,10 +387,17 @@ internal class Unpacker(
         if (files.isNotEmpty()) offer(files)
     }
 
-    private fun run(method: DexMethod, args: List<Any?>) {
+    private fun newEntryVm(): Vm {
         // Same as engine.newVm(limits, hooks, androidEnvUnknown=false) but also wires the native bridge and this
         // extension's diagnostics (see EngineCompat). A null bridge keeps the validated, bridge-less behavior.
         val vm = EngineCompat.newVm(ctx.emu.engine, limits, nativeBridge?.invoke(), hooks.raw, false)
+        // One process: a limit-aborted initializer stays failed for this VM, its statics read as
+        // Unknown, and the next entry point does not replay it.
+        vm.failClinitOnLimit = true
+        return vm
+    }
+
+    private fun run(vm: Vm, method: DexMethod, args: List<Any?>) {
         // Instance entry points (attachBaseContext/onCreate/attachInfo) need a non-null `this`.
         val receiver = if (method.isStatic) null else DvmObject(method.declClass)
         val t0 = System.nanoTime()

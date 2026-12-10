@@ -1,5 +1,9 @@
 # Changes
 
+## 2.3.2
+
+One VM per run, and a stalled initializer stays stalled. Every entry point of a run now shares one VM, so a class initializer runs in one process instead of once per entry point; the VM is reset at the start of each run. It sets `Vm.failClinitOnLimit`, so an initializer cut off by the step or depth limit stays failed for that VM and its static fields read as Unknown instead of being retried by the next entry point. Needs jadx-emu 0.4.10 (`requiredEmuVersion`). Nothing changes on the host-call paths.
+
 ## 2.3.1
 
 This release is the unpacker's side of the engine 0.4.6 recovery chain (the two ship together; split, the earlier versions are recovery-negative on the sample the chain was built for). It needs jadx-emu 0.4.6.
