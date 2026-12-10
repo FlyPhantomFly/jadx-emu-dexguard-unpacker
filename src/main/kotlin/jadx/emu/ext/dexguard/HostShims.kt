@@ -15,6 +15,14 @@ internal class HostShims(private val app: AppInfo, private val profile: DevicePr
         registerArchiveAccess(hooks)
         registerRaspEnv(hooks)
         hooks.registerMethod("Ljava/lang/System;", "identityHashCode") { _, a -> System.identityHashCode(a.getOrNull(0)) }
+        // The loader sizes its buffers from the runtime's memory report. The engine denies
+        // Runtime.getRuntime (emu-unsafe), so freeMemory/maxMemory arrive on an Unknown receiver
+        // and then answer Unknown; the resulting Unknown buffer poisons the stream (10.1.320's
+        // kkSS path). The values are analysis constants, not device state.
+        hooks.registerMethod("Ljava/lang/Runtime;", "freeMemory") { _, _ -> profile.freeMemoryBytes }
+        hooks.registerMethod("Ljava/lang/Runtime;", "maxMemory") { _, _ -> profile.maxMemoryBytes }
+        hooks.registerMethod("Ljava/lang/Runtime;", "totalMemory") { _, _ -> profile.totalMemoryBytes }
+        hooks.registerMethod("Ljava/lang/Runtime;", "availableProcessors") { _, _ -> profile.availableProcessors }
         hooks.add("Ljava/lang/System;->getProperty") { call ->
             SYSTEM_PROPERTIES[call.args.getOrNull(0)]?.let { call.replace(it.replace("{pkg}", app.packageName ?: "app")) }
         }
@@ -168,6 +176,7 @@ internal class HostShims(private val app: AppInfo, private val profile: DevicePr
     companion object {
         const val METHOD_INVOKE = "Ljava/lang/reflect/Method;->invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;"
 
+
         private const val ZIP_ENTRY = "Ljava/util/zip/ZipEntry;"
         private const val ZIP_ENTRY_NAME = "$ZIP_ENTRY.name"
         private const val ZIP_ENTRY_SIZE = "$ZIP_ENTRY.size"
@@ -184,4 +193,5 @@ internal class HostShims(private val app: AppInfo, private val profile: DevicePr
             "user.dir" to "/",
         )
     }
+
 }

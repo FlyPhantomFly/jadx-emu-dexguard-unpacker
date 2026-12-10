@@ -23,4 +23,13 @@ internal data class DeviceProfile(
     var debuggable: Boolean = false,
     var pid: Int = 4242,
     var uid: Int = 10042,
+    /**
+     * The runtime memory report the loader reads through `Runtime.freeMemory()/maxMemory()/totalMemory()`.
+     * The engine denies `Runtime.getRuntime()` (emu-unsafe), so the unpacker answers these itself; the
+     * defaults are a plausible Pixel 6 heap (64 MiB free of 128 MiB total, 256 MiB max) and its 8 cores.
+     */
+    var freeMemoryBytes: Long = 64L * 1024 * 1024,
+    var totalMemoryBytes: Long = 128L * 1024 * 1024,
+    var maxMemoryBytes: Long = 256L * 1024 * 1024,
+    var availableProcessors: Int = 8,
 )

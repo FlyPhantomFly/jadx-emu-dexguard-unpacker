@@ -238,13 +238,29 @@ internal class HiddenDex(
 
     private fun vm(): Vm {
         hiddenVm?.let { return it }
-        val ec = EngineContext(composite, limits, engine.host, hooks.raw)
-        // This context is private to the hidden-dex VM: its diagnostics go to EngineDiagnostics, not the engine's log sink.
-        ec.diagnostics.clear()
-        ec.diagnostics.addAll(EngineDiagnostics.sinks())
-        val v = EngineCompat.newVm(ec, limits, nativeBridge(), hooks.raw, true)
+        val v = newCompositeVm(nativeBridge(), true)
         hiddenVm = v
         return v
+    }
+
+    /**
+     * A VM over the live composite source (hidden dexes loaded during the run included).
+     *
+     * The sweep's entry points need this: a loader class initializer decrypts a dex, loads it, and
+     * then resolves a class from it by name in the same run (`Class.forName` + `getMethod` +
+     * `Method.invoke`). A VM built over the engine's app-only source fabricates a symbol-only
+     * handle for the not-yet-visible hidden class, the invoke returns Unknown, and the initializer
+     * aborts on the first branch of that value (the 10.1.320 `kkSS` wall).
+     */
+    fun newEntryVm(nativeBridge: EngineNativeBridge?, androidEnvUnknown: Boolean): Vm =
+        newCompositeVm(nativeBridge, androidEnvUnknown)
+
+    private fun newCompositeVm(nativeBridge: EngineNativeBridge?, androidEnvUnknown: Boolean): Vm {
+        val ec = EngineContext(composite, limits, engine.host, hooks.raw)
+        // This context is private to these VMs: its diagnostics go to EngineDiagnostics, not the engine's log sink.
+        ec.diagnostics.clear()
+        ec.diagnostics.addAll(EngineDiagnostics.sinks())
+        return EngineCompat.newVm(ec, limits, nativeBridge, hooks.raw, androidEnvUnknown)
     }
 
     private fun resolve(owner: String, name: String, argTypes: List<String>): DexMethod? {

@@ -388,9 +388,16 @@ internal class Unpacker(
     }
 
     private fun newEntryVm(): Vm {
-        // Same as engine.newVm(limits, hooks, androidEnvUnknown=false) but also wires the native bridge and this
-        // extension's diagnostics (see EngineCompat). A null bridge keeps the validated, bridge-less behavior.
-        val vm = EngineCompat.newVm(ctx.emu.engine, limits, nativeBridge?.invoke(), hooks.raw, false)
+        // The entry VM runs over the LIVE composite source, so a hidden dex loaded by one initializer
+        // is visible to the next Class.forName/getMethod in the same run (10.1.320's kkSS wall).
+        // Before attach (unit tests, early setup) fall back to the engine context's source.
+        val vm = if (::hidden.isInitialized) {
+            hidden.newEntryVm(nativeBridge?.invoke(), false)
+        } else {
+            // Same as engine.newVm(limits, hooks, androidEnvUnknown=false) but also wires the native bridge and this
+            // extension's diagnostics (see EngineCompat). A null bridge keeps the validated, bridge-less behavior.
+            EngineCompat.newVm(ctx.emu.engine, limits, nativeBridge?.invoke(), hooks.raw, false)
+        }
         // One process: a limit-aborted initializer stays failed for this VM, its statics read as
         // Unknown, and the next entry point does not replay it.
         vm.failClinitOnLimit = true
@@ -398,10 +405,8 @@ internal class Unpacker(
     }
 
     private fun run(vm: Vm, method: DexMethod, args: List<Any?>) {
-        // Instance entry points (attachBaseContext/onCreate/attachInfo) need a non-null `this`.
-        val receiver = if (method.isStatic) null else DvmObject(method.declClass)
         val t0 = System.nanoTime()
-        runCatching { vm.invoke(method, args, receiver) }
+        runCatching { runEntryPoint(vm, method, args) }
             .onFailure { ctx.log.warn("{}#{}: failed: {}", method.declClass, method.ref.name, it.toString()) }
         // Vm.invoke never throws: a wall-clock deadline abort just yields UNKNOWN, so detect it explicitly.
         if (vm.deadlineExceeded()) noteLimitHit("${method.declClass}#${method.ref.name}", (System.nanoTime() - t0) / 1_000_000)
@@ -495,4 +500,22 @@ internal class Unpacker(
             "Landroid/content/BroadcastReceiver;",
         )
     }
+}
+
+/**
+ * Runs one sweep entry point on [vm].
+ *
+ * `<clinit>` is class initialization, as on ART: the initializer runs at most once in the run's VM
+ * and is never called again as a method. Invoking it would run the loader twice, and after an
+ * initializer that could not finish, every static access in the second body would start the
+ * initialization over (FaceTec 10.0.30 `ptc`, 10.1.320 `OnBackPressed...`).
+ */
+internal fun runEntryPoint(vm: Vm, method: DexMethod, args: List<Any?>): Any? {
+    if (method.ref.name == "<clinit>") {
+        vm.ensureClinit(method.declClass)
+        return null
+    }
+    // Instance entry points (attachBaseContext/onCreate/attachInfo) need a non-null `this`.
+    val receiver = if (method.isStatic) null else DvmObject(method.declClass)
+    return vm.invoke(method, args, receiver)
 }

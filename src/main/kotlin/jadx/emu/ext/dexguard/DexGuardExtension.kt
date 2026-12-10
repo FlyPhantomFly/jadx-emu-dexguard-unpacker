@@ -9,7 +9,7 @@ import jadx.plugins.emu.exec.NativeBridge as EngineNativeBridge
 import java.io.File
 import java.nio.file.Files
 
-const val DEXGUARD_UNPACKER_VERSION = "2.3.2"
+const val DEXGUARD_UNPACKER_VERSION = "2.3.3"
 
 class DexGuardExtension : EmuExtension {
 
@@ -18,7 +18,7 @@ class DexGuardExtension : EmuExtension {
         name = "DexGuard unpacker",
         description = "Unpacks the dex files DexGuard loads at runtime",
         mode = ExtensionMode.ON_DEMAND,
-        requiredEmuVersion = "0.4.10",
+        requiredEmuVersion = "0.4.12",
     )
 
     override fun init(ctx: EmuExtensionContext) {
