@@ -78,11 +78,11 @@ When a decryptor lives in a .so, the extension can run it through the engine's n
 
 Requires the jadx-emu 0.4.12+ engine with the unidbg extension installed; the bridge resolves at the first VM build, so extension load order doesn't matter. Note that DexGuard's loaders often invoke their natives reflectively, which the engine's host policy denies. Allow `java.lang.reflect.Method;->invoke` in the host policy (or hook it) when a run shows `HOST_UNKNOWN_INPUT @ java/lang/reflect/Method;->invoke` in the telemetry.
 
-On FaceTec Demo 10.0.30 the 0.4.10 engine with 2.3.2 recovers all four hidden dexes during the sweep with sweepTopN=12, maxSteps=50,000,000, maxDepth=64 and maxMillis=0. Its two gated runs have a ~5 s load phase, a 19 s sweep phase and 46-51 s of jadx decompilation afterwards, with identical counters; on 0.4.11 the same pair's sweep is 26-27 s. On the same machine 0.4.6 with 2.3.1 had a 5.1-5.3 minute sweep (the `di` initializer replayed its decrypt loop), 0.4.3 about 4 minutes, and 0.4.4 recovered none. Earlier timing text here came from a stalled machine and is not comparable.
+On FaceTec Demo 10.0.30 the 0.4.17 engine with 2.3.6 recovers all four hidden dexes during the sweep with sweepTopN=12, maxSteps=50,000,000, maxDepth=64 and maxMillis=0, and two gated runs have identical counters. Since 2.3.4 the app's initializers find the dex files they write and decrypt more of their payloads, so the sweep does more work than with 2.3.2 (19 s on 0.4.10, 26-27 s on 0.4.11): in an interleaved comparison on the same machine it took about twice as long as 2.3.3's. On FaceTec Demo 10.1.320 the same build recovers eight hidden dexes in a sweep of about half a minute; run it with `--no-src --no-res`, because a full decompile of that app needs over 40 GB. On the same machine 0.4.6 with 2.3.1 had a 5.1-5.3 minute sweep on 10.0.30 (the `di` initializer replayed its decrypt loop), 0.4.3 about 4 minutes, and 0.4.4 recovered none. Earlier timing text here came from a stalled machine and is not comparable.
 
 ## Tested on
 
-FaceTec (4 dex, 421 classDefs), Vodafone (2 dex, 167 classDefs) and PayU (2 dex, 1,679 classDefs, with `clockAdvanceMs=1000`). The Vodafone and PayU numbers are from the 1.0.x releases.
+FaceTec Demo 10.0.30 (4 dex, 405 classDefs) and 10.1.320 (8 dex, 438 classDefs) with 2.3.6, Vodafone (2 dex, 167 classDefs) and PayU (2 dex, 1,679 classDefs, with `clockAdvanceMs=1000`). The Vodafone and PayU numbers are from the 1.0.x releases.
 
 ## Credits and license
 
