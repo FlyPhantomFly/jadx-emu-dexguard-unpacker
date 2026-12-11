@@ -56,7 +56,7 @@ internal object Telemetry {
         }
     }
 
-    // --- read accessors for the run diagnosis (item 8) --------------------
+    // --- read accessors for the run diagnosis ------------------------------
     // These read whatever was recorded this run; all empty when telemetry is disabled.
     fun counterOf(key: String): Long = counters[key]?.get() ?: 0L
 
@@ -100,16 +100,5 @@ internal object Telemetry {
     private fun listJson(items: List<String>): String =
         if (items.isEmpty()) "[]" else items.joinToString(prefix = "[", postfix = "\n  ]") { "\n    ${str(it)}" }
 
-    private fun str(s: String): String {
-        val sb = StringBuilder("\"")
-        for (c in s) when (c) {
-            '\\' -> sb.append("\\\\")
-            '"' -> sb.append("\\\"")
-            '\n' -> sb.append("\\n")
-            '\r' -> sb.append("\\r")
-            '\t' -> sb.append("\\t")
-            else -> if (c < ' ') sb.append("\\u").append("%04x".format(c.code)) else sb.append(c)
-        }
-        return sb.append("\"").toString()
-    }
+    private fun str(s: String): String = jsonStr(s)
 }

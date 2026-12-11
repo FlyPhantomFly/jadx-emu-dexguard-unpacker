@@ -4,6 +4,11 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /** Minimal dependency-free JSON report of a run: recovered dex files, their stats, and the fake env. */
+/** What one run recovered: dexes it loaded (written or already on disk) and dexes it reached that an earlier run of the session had loaded. */
+internal data class RunCounts(val loaded: Int, val written: Int, val onDisk: Int, val earlierThisSession: Int) {
+    val recovered: Int get() = loaded + earlierThisSession
+}
+
 internal object RunReport {
 
     fun write(
@@ -13,11 +18,20 @@ internal object RunReport {
         env: DeviceProfile,
         packageName: String?,
         nativeRoutine: List<NativeRoutineScan.Result> = emptyList(),
+        run: RunCounts? = null,
     ) {
         val sb = StringBuilder()
         sb.append("{\n")
         sb.append("  \"package\": ").append(str(packageName)).append(",\n")
-        sb.append("  \"recoveredCount\": ").append(dexes.size).append(",\n")
+        // recoveredCount is this run's recovery when the run's counts are known, else the files in the output dir
+        sb.append("  \"recoveredCount\": ").append(run?.recovered ?: dexes.size).append(",\n")
+        if (run != null) {
+            sb.append("  \"loadedThisRun\": ").append(run.loaded).append(",\n")
+            sb.append("  \"writtenThisRun\": ").append(run.written).append(",\n")
+            sb.append("  \"alreadyOnDisk\": ").append(run.onDisk).append(",\n")
+            sb.append("  \"alreadyLoadedThisSession\": ").append(run.earlierThisSession).append(",\n")
+            sb.append("  \"filesInOutDir\": ").append(dexes.size).append(",\n")
+        }
         sb.append("  \"env\": {\n")
         sb.append("    \"minSdk\": ").append(env.minSdk).append(",\n")
         sb.append("    \"targetSdk\": ").append(env.targetSdk).append(",\n")
@@ -72,17 +86,5 @@ internal object RunReport {
         sb.append("  },\n")
     }
 
-    private fun str(s: String?): String {
-        if (s == null) return "null"
-        val sb = StringBuilder("\"")
-        for (c in s) when (c) {
-            '\\' -> sb.append("\\\\")
-            '"' -> sb.append("\\\"")
-            '\n' -> sb.append("\\n")
-            '\r' -> sb.append("\\r")
-            '\t' -> sb.append("\\t")
-            else -> if (c < ' ') sb.append("\\u").append("%04x".format(c.code)) else sb.append(c)
-        }
-        return sb.append("\"").toString()
-    }
+    private fun str(s: String?): String = jsonStr(s)
 }

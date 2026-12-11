@@ -21,7 +21,10 @@ import java.nio.file.Files
 internal object EmuTestDex {
     private const val API = 33
 
-    fun assemble(vararg classes: String): DexInputSource {
+    fun assemble(vararg classes: String): DexInputSource = DexInputSource.load(assembleFile(*classes))
+
+    /** The assembled classes.dex on disk. */
+    fun assembleFile(vararg classes: String): File {
         val builder = DexBuilder(Opcodes.forApi(API))
         for (source in classes) {
             val lexer = smaliFlexLexer(StringReader(source), API)
@@ -44,7 +47,7 @@ internal object EmuTestDex {
         val dir = Files.createTempDirectory("ext-e2e").toFile()
         val dex = File(dir, "classes.dex")
         builder.writeTo(FileDataStore(dex))
-        return DexInputSource.load(dex)
+        return dex
     }
 
     fun method(source: DexInputSource, cls: String, shortId: String): DexMethod =

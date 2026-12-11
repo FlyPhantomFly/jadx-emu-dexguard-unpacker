@@ -6,7 +6,7 @@ import jadx.plugins.emu.exec.runtime.UNKNOWN
 /**
  * PackageManager / PackageInfo / Signature / installer stubs so DexGuard's anti-tamper (RASP) checks
  * see a consistent, "legitimately installed, correctly signed" app. Signature bytes come from the
- * APK's own v1 certificate when present (AppInfo.signingCerts).
+ * APK's own certificate when present (AppInfo.signingCerts: v3.1, v3, v2 or v1).
  *
  * Coverage is the commonly-checked surface (signatures, versionName/Code, installer). Less-common
  * PackageInfo fields return UNKNOWN; extend FIELDS below if a target reads something not here.
@@ -18,6 +18,10 @@ internal class PackageStubs(private val app: AppInfo, private val profile: Devic
     private val signatures: Array<Any?> by lazy {
         val certs = app.signingCerts
         if (certs.isEmpty()) {
+            val note = "The APK has no signing certificate the extension could read (no v1, v2 or v3 signature found), " +
+                "so signature checks see a placeholder certificate and a check against the real one fails."
+            org.slf4j.LoggerFactory.getLogger(PackageStubs::class.java).warn("dexguard-unpacker: {}", note)
+            Diagnosis.note(note)
             arrayOf<Any?>(signature(PLACEHOLDER_CERT))
         } else {
             certs.map { signature(it) as Any? }.toTypedArray()

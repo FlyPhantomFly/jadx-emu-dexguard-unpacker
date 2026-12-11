@@ -25,6 +25,9 @@ internal object EngineDiagnostics : DiagnosticSink {
         }
     }
 
+    /** Forget the callees counted so far; each run starts with its own cap. */
+    fun reset() = seen.clear()
+
     /** The sinks to give a VM: this one when telemetry is on, none otherwise. */
     fun sinks(): List<DiagnosticSink> = if (Telemetry.enabled) listOf(this) else emptyList()
 

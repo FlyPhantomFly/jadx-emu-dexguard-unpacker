@@ -46,4 +46,18 @@ class RunReportTest {
             Files.deleteIfExists(path)
         }
     }
+
+    @Test fun theRunsOwnRecoveryIsReportedApartFromTheFilesOnDisk() {
+        val path = java.nio.file.Files.createTempFile("report", ".json")
+        try {
+            // three hidden-*.dex files are on disk from earlier runs; this run loaded one (already on disk) and met one an earlier run loaded
+            val dex = ByteArray(0x70).also { "dex\n035\u0000".toByteArray().copyInto(it) }
+            RunReport.write(path, listOf(dex, dex, dex), emptyList(), DeviceProfile(), null, emptyList(), RunCounts(loaded = 1, written = 0, onDisk = 1, earlierThisSession = 1))
+            val text = java.nio.file.Files.readString(path)
+            org.junit.jupiter.api.Assertions.assertTrue(text.contains("\"recoveredCount\": 2,"), text)
+            org.junit.jupiter.api.Assertions.assertTrue(text.contains("\"alreadyOnDisk\": 1,"), text)
+            org.junit.jupiter.api.Assertions.assertTrue(text.contains("\"alreadyLoadedThisSession\": 1,"), text)
+            org.junit.jupiter.api.Assertions.assertTrue(text.contains("\"filesInOutDir\": 3,"), text)
+        } finally { java.nio.file.Files.deleteIfExists(path) }
+    }
 }

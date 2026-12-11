@@ -42,17 +42,19 @@ These are fallbacks. DexGuard normally hands the plaintext straight to the class
 | key | default | what it does |
 |---|---|---|
 | telemetry | false | Write `telemetry.json` and attach the engine's diagnostics to every VM, so a run that recovers nothing names the host calls the engine refused and the framework calls that had no stub. Turn it on when debugging. |
-| nativeBackend | none | `none` wires no native bridge. Any other value is looked up in the engine's backend registry (e.g. `unidbg` from jadx-emu-native-unidbg, engine 0.3.0+). |
+| nativeBackend | none | `none` opens no backend (a `native-replay.properties` file still applies). Any other value is looked up in the engine's backend registry (e.g. `unidbg` from jadx-emu-native-unidbg, engine 0.3.0+). |
 | nativeMethods | (empty) | JNI methods the engine may dispatch to the backend, `Lcls;->name` comma-separated (name only). Required for a backend to arm. |
 | nativeLibs | (empty) | Libraries to load in the backend, full `.so` file names, main first. Required for a backend to arm. |
 | nativeAbi | arm64-v8a | ABI of the libraries. |
 | nativeApk | (input) | APK holding the libraries. Defaults to the jadx input; for `.apks` bundles the arm64 split is extracted automatically, or set it explicitly. |
 
-The fake device is seeded from the app's manifest. Override it with `device.manufacturer`, `device.brand`, `device.model`, `device.device`, `device.product`, `device.hardware`, `device.fingerprint`, `device.tags`, `device.type`, `device.androidId`, `device.installer`, `device.sdkInt`, `device.minSdk`, `device.targetSdk` or `device.debuggable`.
+The fake device is seeded from the app's manifest. Override it with `device.manufacturer`, `device.brand`, `device.model`, `device.device`, `device.product`, `device.hardware`, `device.fingerprint`, `device.tags`, `device.type`, `device.androidId`, `device.installer`, `device.sdkInt`, `device.minSdk`, `device.targetSdk` or `device.debuggable`. The device is a Pixel 6 on Android 13 (API 33) whatever the app targets, raised only when the app's minSdk needs a newer release; setting `device.sdkInt` alone also moves the fingerprint's release to match. The signing certificate comes from the APK's v3 or v2 signing block, else its v1 signature; with none, a placeholder is used and the diagnosis says so.
 
 If an app's decryptor is in a .so, a `native-replay.properties` file in the data directory can map native symbols to results you captured elsewhere, one `Lcom/foo/Bar;->decrypt=1234` line per symbol. It makes the extension wire in a native bridge, so leave it out for ordinary DexGuard apps.
 
 ## Reading a run
+
+The run summary and `report.json` count what this run recovered: dexes it loaded (written now, or already on disk from an earlier run) and dexes it reached that an earlier run of the same jadx session had loaded. The session loads each dex once, so a second sweep in one jadx-gui session reports them as already loaded this session; reopen the project to recover them from scratch. `hidden-*.dex` files left in the output directory by earlier runs are listed separately.
 
 `telemetry.json` counters worth knowing:
 

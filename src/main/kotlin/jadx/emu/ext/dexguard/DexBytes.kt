@@ -58,7 +58,7 @@ internal object DexBytes {
                 // Android 15 "dex container": one file holds several logical dexes that share data.
                 // Trim to container_size (the whole container), NOT the first header's file_size - the
                 // latter drops every dex after the first. Splitting into standalone single-dex files is
-                // separate work (offset rewriting + a known-answer test; tracked with item 9).
+                // separate work (offset rewriting and a known-answer test).
                 Telemetry.event("dex", "container-format v$v (passing whole container to the reader)")
                 listOf(trimToContainer(b))
             } else {
@@ -76,20 +76,40 @@ internal object DexBytes {
 
     fun dexesFromZip(b: ByteArray): List<ByteArray> {
         val byName = HashMap<String, ByteArray>()
-        runCatching {
+        try {
             ZipInputStream(b.inputStream()).use { zin ->
                 var e = zin.nextEntry
                 while (e != null) {
                     if (!e.isDirectory && e.name.endsWith(".dex")) {
-                        val bytes = zin.readBytes()
-                        if (isDex(bytes)) byName[e.name] = bytes
+                        val bytes = readCapped(zin)
+                        if (bytes == null) Telemetry.event("dex", "zip entry ${e.name} is over ${MAX_ZIP_ENTRY shr 20} MiB, skipped")
+                        else if (isDex(bytes)) byName[e.name] = bytes
                     }
                     e = zin.nextEntry
                 }
             }
+        } catch (_: java.io.IOException) {
+            // a truncated or malformed zip: keep the entries read so far
+        } catch (_: IllegalArgumentException) {
         }
         return byName.entries.sortedBy { dexOrder(it.key) }.map { it.value }
     }
+
+    /** The rest of the current entry, or null when it is larger than [MAX_ZIP_ENTRY] (a zip bomb or a wrong guess). */
+    private fun readCapped(zin: ZipInputStream): ByteArray? {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+            val n = zin.read(buf)
+            if (n < 0) return out.toByteArray()
+            total += n
+            if (total > MAX_ZIP_ENTRY) return null
+            out.write(buf, 0, n)
+        }
+    }
+
+    private const val MAX_ZIP_ENTRY = 256L * 1024 * 1024
 
     private fun dexOrder(name: String): Int {
         val m = Regex("""classes(\d*)\.dex$""").find(name) ?: return Int.MAX_VALUE
@@ -102,6 +122,9 @@ internal object DexBytes {
     /** Returns a copy with a corrected file_size, SHA-1 signature and Adler-32 checksum. */
     fun repair(src: ByteArray): ByteArray {
         if (!isDex(src)) return src
+        // a v41 container holds several dexes, each header naming its own file_size and covering its own range;
+        // rewriting the first header with whole-container values would corrupt it, so containers stay as they are
+        if (dexVersion(src) >= 41) return src
         val b = src.copyOf()
         putLe32(b, OFF_FILE_SIZE, b.size)                         // file_size
         val sha = MessageDigest.getInstance("SHA-1").digest(b.copyOfRange(OFF_FILE_SIZE, b.size))

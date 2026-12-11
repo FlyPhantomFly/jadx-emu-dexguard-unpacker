@@ -5,7 +5,7 @@ ROOT="$(cd "$HERE/.." && pwd)"
 warn=0; w() { echo "  !! $*"; warn=$((warn+1)); }
 
 echo "== extensions dir: $EXT"
-ls -la --time-style=long-iso "$EXT" 2>/dev/null | sed 's/^/  /' || echo "  (missing)"
+ls -la "$EXT" 2>/dev/null | sed 's/^/  /' || echo "  (missing)"
 jars=$(ls "$EXT"/dexguard-unpacker-*.jar 2>/dev/null | wc -l)
 [ "$jars" -eq 1 ] || w "expected exactly 1 dexguard-unpacker jar, found $jars"
 ls "$EXT"/dexguard-unpacker-native-unidbg*.jar >/dev/null 2>&1 && w "an old unidbg jar is installed; this repo no longer builds one"

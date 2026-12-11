@@ -56,9 +56,14 @@ internal class Unpacker(
     private lateinit var profile: DeviceProfile
     private var crypto: CryptoCapture? = null
     private var decrypt: DecryptCapture? = null
+    private var scheduler: SyncScheduler? = null
+    private val runLoaded: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val runWritten = java.util.concurrent.atomic.AtomicInteger()
+    private val runOnDisk = java.util.concurrent.atomic.AtomicInteger()
     private var nativeBridge: (() -> EngineNativeBridge?)? = null
 
-    fun attach(hidden: HiddenDex, app: AppInfo, profile: DeviceProfile, crypto: CryptoCapture?, decrypt: DecryptCapture?, nativeBridge: () -> EngineNativeBridge?) {
+    fun attach(hidden: HiddenDex, app: AppInfo, profile: DeviceProfile, crypto: CryptoCapture?, decrypt: DecryptCapture?, nativeBridge: () -> EngineNativeBridge?, scheduler: SyncScheduler? = null) {
+        this.scheduler = scheduler
         this.hidden = hidden
         this.app = app
         this.profile = profile
@@ -87,6 +92,7 @@ internal class Unpacker(
         }
         ctx.addCodeAction("DexGuard: cancel running unpack", enabled = { true }) { _ ->
             cancelled = true
+            RunControl.cancelled = true
             current?.cancel(true)
             ctx.log.info("cancellation requested")
         }
@@ -108,14 +114,18 @@ internal class Unpacker(
         // Dump a header-repaired copy so dex2jar / baksmali accept the file even if DexGuard
         // left a stale checksum/signature.
         val repaired = DexBytes.repair(bytes)
-        val name = "hidden-" + DexBytes.sha256(bytes).substring(0, 12) + ".dex"
+        val sha = DexBytes.sha256(bytes)
+        val name = "hidden-" + sha.substring(0, 12) + ".dex"
         val path = outDir.resolve(name)
-        if (!Files.exists(path)) Files.write(path, repaired)
+        runLoaded.add(sha)
+        val present = Files.exists(path)
+        if (present) runOnDisk.incrementAndGet() else { Files.write(path, repaired); runWritten.incrementAndGet() }
         // Feed newly revealed classes into the fixpoint queue (these are hidden-dex classes).
         pending.addAll(src.allMethods().map { it.declClass }.distinct())
         ctx.log.info(
-            "hidden dex {} ({} classDefs, {} classes) written to {}",
-            name, DexBytes.classDefCount(bytes), src.allMethods().map { it.declClass }.distinct().size, path,
+            "hidden dex {} ({} classDefs, {} classes) {} {}",
+            name, DexBytes.classDefCount(bytes), src.allMethods().map { it.declClass }.distinct().size,
+            if (present) "already present at" else "written to", path,
         )
     }
 
@@ -234,7 +244,7 @@ internal class Unpacker(
 
     private fun scan() {
         ctx.log.info("scanning for loader-like classes (mode={})...", config.scanMode)
-        val hits = CandidateScanner(ctx.jadx.args.inputFiles, ctx.emu.source, config.scanMode).scan()
+        val hits = CandidateScanner(ctx.jadx.args.inputFiles, ctx.emu.source, config.scanMode, ctx.log).scan()
         nativeRoutine()   // include the native return-to-Java fingerprint in "scan" output too
         if (hits.isEmpty()) {
             logNoCandidates("scan")
@@ -266,7 +276,7 @@ internal class Unpacker(
     private fun sweep() {
         startRun()
         ctx.log.info("auto-sweep: ranking loader candidates (mode={})...", config.scanMode)
-        val hits = CandidateScanner(ctx.jadx.args.inputFiles, ctx.emu.source, config.scanMode).scan(limit = config.sweepTopN)
+        val hits = CandidateScanner(ctx.jadx.args.inputFiles, ctx.emu.source, config.scanMode, ctx.log).scan(limit = config.sweepTopN)
         // User-injected known loaders run first, then scanner hits. Descriptors, deduped, order preserved.
         val targets = LinkedHashSet<String>()
         config.sweepClasses.forEach { targets.add(toDesc(it)) }
@@ -288,7 +298,7 @@ internal class Unpacker(
                 val secs = (System.currentTimeMillis() - hbCandidateStart) / 1000
                 if (secs >= 15L) ctx.log.info(
                     "auto-sweep [{}/{}] still working: {} ({}s, {} dex, {} decrypt captures so far)",
-                    hbIdx, hbTotal, cand, secs, recoveredFiles().size, Telemetry.counterOf("decrypt.captured"),
+                    hbIdx, hbTotal, cand, secs, runLoaded.size, Telemetry.counterOf("decrypt.captured"),
                 )
             }
         }, 20L, 20L, java.util.concurrent.TimeUnit.SECONDS)
@@ -302,7 +312,7 @@ internal class Unpacker(
                 }
                 ctx.log.info("auto-sweep [{}/{}]: {}", idx, targets.size, pretty(desc))
                 val cStart = System.currentTimeMillis()
-                val cBefore = recoveredFiles().size
+                val cBefore = runLoaded.size
                 hbIdx = idx; hbCandidate = pretty(desc); hbCandidateStart = cStart
                 deadlineMs = if (budget > 0L) cStart + budget else 0L
                 runCatching { runEntryPoints(desc) }
@@ -310,7 +320,7 @@ internal class Unpacker(
                 fixpoint()
                 deadlineMs = 0L
                 val elapsed = System.currentTimeMillis() - cStart
-                val got = recoveredFiles().size - cBefore
+                val got = runLoaded.size - cBefore
                 if (got > 0 || elapsed >= 2000) {
                     val capped = if (budget > 0L && elapsed >= budget) " (budget hit)" else ""
                     ctx.log.info("  -> {} new dex, {} ms{}", got, elapsed, capped)
@@ -361,10 +371,15 @@ internal class Unpacker(
         visited.clear()
         deadlineMs = 0L
         cancelled = false
+        RunControl.cancelled = false
         limitHits = 0
         crypto?.reset()
         decrypt?.reset()
         Telemetry.reset()
+        EngineDiagnostics.reset()
+        runLoaded.clear(); runWritten.set(0); runOnDisk.set(0)
+        if (::hidden.isInitialized) hidden.seenAgain.clear()
+        scheduler?.reset()
         nativeRoutine()   // scans once and logs the fingerprint before work starts
     }
 
@@ -372,9 +387,16 @@ internal class Unpacker(
 
     private fun finish(label: String) {
         val files = recoveredFiles()
-        // Count from disk - the authoritative set. The in-memory load list undercounts because the
-        // engine dedups a dex it already saw this session, so a re-recovered dex wouldn't be re-added.
-        ctx.log.info("{}: {} hidden dex file(s) on disk ({})", label, files.size, outDir)
+        // This run's recovery: what it loaded (written now or already on disk) plus what it reached that an earlier
+        // run of the session loaded (the session loads a dex once). Files left in outDir by earlier runs are not counted.
+        val earlier = if (::hidden.isInitialized) hidden.seenAgain.count { it !in runLoaded } else 0
+        val run = RunCounts(runLoaded.size, runWritten.get(), runOnDisk.get(), earlier)
+        ctx.log.info(
+            "{}: this run recovered {} hidden dex ({} loaded: {} written, {} already on disk; {} already loaded this session); {} hidden-*.dex file(s) in {}",
+            label, run.recovered, run.loaded, run.written, run.onDisk, run.earlierThisSession, files.size, outDir,
+        )
+        if (run.earlierThisSession > 0 && run.loaded == 0) ctx.log.info("{}: every dex this run reached was already loaded this session; reopen the project to recover them from scratch", label)
+        lastRun = run
         if (limitHits > 0) ctx.log.warn("{}: {} run(s) hit the maxMillis time limit - results may be INCOMPLETE; re-run with a larger maxMillis", label, limitHits)
         writeReport(files, nativeRoutine())
         Telemetry.write(outDir.resolve("telemetry.json"))
@@ -383,7 +405,7 @@ internal class Unpacker(
         decrypt?.flush(outDir)
         // Prescriptive diagnosis: on zero recovery say WHY and what to change, from the run's counters.
         val sourceEmpty = runCatching { ctx.emu.source.allMethods().isEmpty() }.getOrDefault(false)
-        Diagnosis.report(ctx.log, outDir, files.size, sourceEmpty, limitHits, nativeRoutine())
+        Diagnosis.report(ctx.log, outDir, run.recovered, sourceEmpty, limitHits, nativeRoutine())
         if (files.isNotEmpty()) offer(files)
     }
 
@@ -443,11 +465,13 @@ internal class Unpacker(
         runCatching {
             val env = if (::profile.isInitialized) profile else DeviceProfile()
             val pkg = if (::app.isInitialized) runCatching { app.packageName }.getOrNull() else null
-            RunReport.write(outDir.resolve("report.json"), recoveredDexBytes(files), files, env, pkg, native)
+            RunReport.write(outDir.resolve("report.json"), recoveredDexBytes(files), files, env, pkg, native, lastRun)
         }.onFailure { ctx.log.debug("could not write report.json: {}", it.toString()) }
     }
 
-    /** The authoritative recovered set: hidden-*.dex actually present in the output dir. */
+    @Volatile private var lastRun: RunCounts? = null
+
+    /** The hidden-*.dex files in the output dir, from this run and earlier ones. */
     private fun recoveredFiles(): List<Path> = runCatching {
         Files.newDirectoryStream(outDir, "hidden-*.dex").use { ds -> ds.sortedBy { it.fileName.toString() } }
     }.getOrDefault(emptyList())

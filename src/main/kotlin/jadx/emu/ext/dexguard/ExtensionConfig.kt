@@ -14,7 +14,6 @@ import java.util.Properties
 internal class ExtensionConfig private constructor(private val p: Properties) {
 
     val telemetry: Boolean get() = bool("telemetry", false)
-    val verbose: Boolean get() = bool("verbose", false)
 
     val maxSteps: Int get() = int("maxSteps", 50_000_000)
     val maxMillis: Long get() = long("maxMillis", 300_000L)
@@ -86,7 +85,7 @@ internal class ExtensionConfig private constructor(private val p: Properties) {
         str("device.type")?.let { profile.type = it }
         str("device.androidId")?.let { profile.androidId = it }
         str("device.installer")?.let { profile.installerPackage = it.ifBlank { null } }
-        intOrNull("device.sdkInt")?.let { profile.sdkInt = it }
+        intOrNull("device.sdkInt")?.let { profile.sdkInt = it; if (str("device.fingerprint") == null) profile.fingerprint = DeviceProfile.fingerprintFor(it) }
         intOrNull("device.minSdk")?.let { profile.minSdk = it }
         intOrNull("device.targetSdk")?.let { profile.targetSdk = it }
         boolOrNull("device.debuggable")?.let { profile.debuggable = it }
@@ -107,11 +106,19 @@ internal class ExtensionConfig private constructor(private val p: Properties) {
     private fun long(k: String, d: Long): Long = str(k)?.toLongOrNull() ?: d
 
     companion object {
+        /** Keys whose value is a file path: their backslashes are literal (a Windows path), not .properties escapes. */
+        private val PATH_KEYS = setOf("nativeApk")
+
+        internal fun literalPaths(text: String): String = text.lines().joinToString("\n") { line ->
+            val m = Regex("""^(\s*([A-Za-z0-9_.]+)\s*[=:]\s*)(.*)$""").find(line)
+            if (m != null && m.groupValues[2] in PATH_KEYS) m.groupValues[1] + m.groupValues[3].replace("\\", "\\\\") else line
+        }
+
         fun load(dataDir: Path, log: Logger): ExtensionConfig {
             val f = dataDir.resolve("dexguard-unpacker.properties")
             val p = Properties()
             if (Files.exists(f)) {
-                runCatching { Files.newInputStream(f).use { p.load(it) } }
+                runCatching { p.load(java.io.StringReader(literalPaths(Files.readString(f)))) }
                     .onSuccess { log.info("dexguard-unpacker: loaded config ({} keys) from {}", p.size, f) }
                     .onFailure { log.warn("dexguard-unpacker: cannot read config at {}: {}", f, it.toString()) }
             } else {

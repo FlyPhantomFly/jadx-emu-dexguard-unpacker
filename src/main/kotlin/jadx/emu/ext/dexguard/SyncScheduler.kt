@@ -25,7 +25,7 @@ import jadx.plugins.emu.exec.runtime.DvmObject
  * Scope (v1.0.7): Thread (both `class X extends Thread { run() }` and `new Thread(runnable)`), Executor
  * / ExecutorService execute + submit (with a completed-Future stub so a following `.get()` returns the
  * value), and the Android main-thread post points (Handler.post*, Activity.runOnUiThread, View.post).
- * NOT yet taken over - see IMPLEMENTATION_PLAN.md item 1: FutureTask via its own constructor (the
+ * Not taken over yet: FutureTask via its own constructor (the
  * denied ctor loses object identity across init->run, same problem VirtualFs documents) and the
  * AsyncTask doInBackground/onPostExecute lifecycle.
  *
@@ -40,6 +40,9 @@ internal class SyncScheduler(
     // losing its identity across init -> start, so we fall back to construction order (the common
     // `new Thread(r).start()` is construct-immediately-then-start, so LIFO matches).
     private val pendingThreadRunnables = ArrayDeque<DvmObject>()
+
+    /** Drop runnables a previous run created but never started. */
+    fun reset() = pendingThreadRunnables.clear()
 
     // Re-entry guard so a body that re-dispatches itself can't recurse forever (the VM step/depth limits
     // bound it anyway; this keeps traces clean and avoids double-running the same object).

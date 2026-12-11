@@ -17,15 +17,13 @@ import jadx.plugins.emu.exec.NativeBridge as EngineNativeBridge
  *     Lcom/foo/Bar;->decrypt=1234        # int/long result
  *     Lcom/foo/Bar;->tag=release         # string result
  *
- * Two paths are covered:
+ * Two paths are covered, under every `nativeBackend` setting:
  *   - direct `native` invocation (invoke-virtual/-static straight to a native symbol) via the engine's
  *     `NativeBridge` seam (this class implements it and is passed to the VMs);
  *   - reflective `Method.invoke` of a native symbol via the Method.invoke hook ([register]).
  *
- * UNIDBG: to actually run the `.so` instead of replaying constants, back [call] with an in-process
- * unidbg `AndroidEmulator` - map the APK's `lib/<abi>` native libraries, register the JNI environment,
- * translate the Dalvik args, and return the native result. [call]'s signature is exactly the engine's
- * native-call seam, so that is a drop-in replacement for the replay lookup below. See [attachUnidbgSeam].
+ * To run the `.so` itself, install jadx-emu-native-unidbg and set `nativeBackend=unidbg` with `nativeMethods` and
+ * `nativeLibs`: it registers through the engine's native backend API and replaces this replay. See [attachUnidbgSeam].
  */
 internal class NativeBridge(private val ctx: EmuExtensionContext) : EngineNativeBridge {
 
@@ -68,15 +66,14 @@ internal class NativeBridge(private val ctx: EmuExtensionContext) : EngineNative
     }
 
     /**
-     * Integration point for real native execution. Intentionally a no-op: it documents exactly what
-     * jadx-emu must expose. Once the engine offers a native-call seam, create a unidbg AndroidEmulator,
-     * map the APK's lib/<abi>, register the JNI environment, and translate Dalvik args to native
-     * ones here, returning the native result to the VM.
+     * Where real native execution plugs in. It is a no-op: the engine's native backend API (`NativeBackend`,
+     * `NativeRequest`) is the seam, and jadx-emu-native-unidbg implements it as its own extension, opened by
+     * `DexGuardExtension.resolveNativeBridge` when `nativeBackend` names it.
      */
     @Suppress("unused")
     fun attachUnidbgSeam() {
-        // TODO: requires an engine.onNativeCall(symbol, receiver, args) hook in jadx-emu.
-        ctx.log.debug("native unidbg seam not attached (no engine native-call hook available)")
+        // TODO: route reflective calls of symbol-only native handles to the backend too (they reach only the replay)
+        ctx.log.debug("native execution goes through the engine's native backend API (nativeBackend), not this bridge")
     }
 
     private fun coerce(raw: String): Any {

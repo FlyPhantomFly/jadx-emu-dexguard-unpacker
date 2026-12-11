@@ -115,7 +115,7 @@ internal class HostShims(private val app: AppInfo, private val profile: DevicePr
         }
         "Landroid/os/Build\$VERSION;" -> when (name) {
             "SDK_INT" -> profile.sdkInt
-            "RELEASE" -> when (profile.sdkInt) { 34 -> "14"; 33 -> "13"; 32 -> "12"; 31 -> "12"; 30 -> "11"; 29 -> "10"; 28 -> "9"; 27 -> "8.1"; 26 -> "8.0"; else -> profile.sdkInt.toString() }
+            "RELEASE" -> DeviceProfile.release(profile.sdkInt)
             else -> null
         }
         else -> null
@@ -132,7 +132,8 @@ internal class HostShims(private val app: AppInfo, private val profile: DevicePr
         }
         hooks.add(METHOD_INVOKE) { call ->
             val h = call.receiver as? DvmMethodHandle ?: return@add
-            val target = call.args.getOrNull(0)?.takeUnless { it == 0 }
+            // the engine reads the null encoding here (Method.invoke's receiver slot); a boxed zero is a real object
+            val target = call.args.getOrNull(0)
             val args = argList(call.args.getOrNull(1))
             if (h.hostMethod != null) return@add
             val symbol = h.symbol ?: return@add

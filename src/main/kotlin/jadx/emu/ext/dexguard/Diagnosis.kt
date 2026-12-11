@@ -20,6 +20,11 @@ import java.nio.file.Path
  */
 internal object Diagnosis {
 
+    /** Facts about the app that hold for every run of the session, listed in each diagnosis. */
+    private val notes = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+
+    fun note(line: String) { notes.add(line) }
+
     fun report(
         log: Logger,
         outDir: Path,
@@ -87,32 +92,29 @@ internal object Diagnosis {
             out.add(
                 "DexGuard's centralized native \"return to Java\" routine was found (fingerprint ${m.pattern}$addr). " +
                     "Whatever the .so decrypts funnels back to Java through it, so the native string/payload tier is present. " +
-                    "Running the library needs a native backend adapter module for this extension " +
-                    "(none is shipped since 2.1.0; report.json records all matches).",
+                    "Running the library needs jadx-emu-native-unidbg (nativeBackend=unidbg with nativeMethods and nativeLibs) " +
+                    "or results supplied in native-replay.properties; report.json records all matches.",
             )
         }
+
+        synchronized(notes) { out.addAll(notes) }
 
         val cdexSkipped = Telemetry.counterOf("dex.cdexSkipped")
         if (cdexSkipped > 0) out.add(
             "$cdexSkipped CompactDex (cdex) payload(s) were skipped - not loadable as a standard dex yet " +
-                "(tracked: item 4). The loader reached the payload; the format isn't supported.",
+                "The loader reached the payload; the format isn't supported.",
         )
 
         val cryptoCaptured = Telemetry.counterOf("crypto.captured")
         val cryptoFed = Telemetry.counterOf("crypto.fedDex")
-        val cryptoGuessSkipped = Telemetry.counterOf("crypto.guessSkipped")
         if (cryptoCaptured > 0 && cryptoFed == 0L) out.add(
             "A cipher ran ($cryptoCaptured doFinal) but no output was a DEX/zip - the decrypted payload is " +
                 "probably not the dex (nested stage, or a non-dex asset). Inspect crypto/crypto.json.",
         )
-        if (cryptoGuessSkipped > 0) out.add(
-            "$cryptoGuessSkipped cipher output(s) came from a GUESSED transformation and were skipped - no " +
-                "Cipher.getInstance was seen. The real transformation is needed; see crypto/crypto.json.",
-        )
 
         val sched = Telemetry.counterOf("sched.run") + Telemetry.counterOf("sched.call")
         if (sched > 0) {
-            out.add("Inline scheduler drove $sched off-thread/executor body(ies) (item 1 active).")
+            out.add("Inline scheduler ran $sched off-thread, executor or handler body(ies).")
         } else if (Telemetry.enabled) {
             out.add(
                 "No off-thread/executor/handler dispatch was observed. If the loader decrypts on a background " +

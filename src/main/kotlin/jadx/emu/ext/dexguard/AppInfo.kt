@@ -24,12 +24,17 @@ internal class AppInfo(private val decompiler: JadxDecompiler) {
 
     val versionCode: Long by lazy { manifestAttr("android:versionCode")?.toLongOrNull() ?: 1L }
 
-    /** DER-encoded v1 signing certificate(s) from the APK, for signature/RASP checks. */
+    /** DER-encoded signing certificate(s) from the APK (v3.1, v3, v2 signing block, else v1), for signature/RASP checks. */
     val signingCerts: List<ByteArray> by lazy { loadSigningCerts() }
+
+    /** The scheme [signingCerts] came from (v3.1, v3, v2 or v1), null when the APK has none. */
+    @Volatile var signingScheme: String? = null
+        private set
 
     /** Fake-device profile seeded from the manifest; mutate fields to match a target's expectations. */
     val profile: DeviceProfile by lazy {
-        DeviceProfile(minSdk = minSdkVersion, targetSdk = targetSdkVersion, sdkInt = maxOf(targetSdkVersion, minSdkVersion))
+        // the device's API level is the device's, not the app's targetSdk (raised only to what minSdk requires)
+        DeviceProfile(minSdk = minSdkVersion, targetSdk = targetSdkVersion, sdkInt = DeviceProfile.deviceSdk(minSdkVersion))
     }
 
     fun string(resId: Int): String? = strings[resId]
@@ -82,6 +87,10 @@ internal class AppInfo(private val decompiler: JadxDecompiler) {
         val apk = decompiler.args.inputFiles.firstOrNull { f ->
             runCatching { ZipFile(f).use { it.getEntry("AndroidManifest.xml") != null } }.getOrDefault(false)
         } ?: return emptyList()
+        // ART's ApkSignatureVerifier prefers the newest scheme present; a v2/v3-only APK has no META-INF certificate
+        runCatching { ApkSigningBlock.certificates(apk) }
+            .onFailure { LOG.debug("dexguard: cannot read the APK signing block: {}", it.toString()) }
+            .getOrNull()?.let { (scheme, certs) -> signingScheme = scheme; return certs }
         return runCatching {
             ZipFile(apk).use { zip ->
                 val sigEntry = zip.entries().asSequence().firstOrNull {
@@ -91,7 +100,7 @@ internal class AppInfo(private val decompiler: JadxDecompiler) {
                 val cf = CertificateFactory.getInstance("X.509")
                 zip.getInputStream(sigEntry).use { input ->
                     cf.generateCertificates(input).map { it.encoded }
-                }
+                }.also { if (it.isNotEmpty()) signingScheme = "v1" }
             }
         }.onFailure { LOG.debug("dexguard: cannot read signing certificate: {}", it.toString()) }.getOrDefault(emptyList())
     }

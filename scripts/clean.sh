@@ -8,6 +8,6 @@ ROOT="$(cd "$HERE/.." && pwd)"
 rm -rf "$ROOT/build" "$ROOT/.gradle"
 rm -f "$EXT"/dexguard-unpacker*.jar
 [ -d "$DATA" ] && find "$DATA" -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
-rm -rf "$HOME/.cache/jadx"
+rm -rf "$JCACHE/jadx"
 echo "clean: build output, extension jar, recovered output and jadx cache removed."
 echo "In jadx-gui use File > Open on the APK. Don't reload a saved project."

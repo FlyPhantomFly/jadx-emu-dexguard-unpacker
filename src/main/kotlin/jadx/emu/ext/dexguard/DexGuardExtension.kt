@@ -9,7 +9,7 @@ import jadx.plugins.emu.exec.NativeBridge as EngineNativeBridge
 import java.io.File
 import java.nio.file.Files
 
-const val DEXGUARD_UNPACKER_VERSION = "2.3.8"
+const val DEXGUARD_UNPACKER_VERSION = "2.4.0"
 
 class DexGuardExtension : EmuExtension {
 
@@ -38,7 +38,7 @@ class DexGuardExtension : EmuExtension {
         config.applyTo(profile)
 
         // Constant folding + a faithful, non-debuggable, correctly-signed runtime environment.
-        OpaqueConstants.register(hooks)
+        OpaqueConstants.register(hooks, profile)
         HostShims(app, profile).register(hooks)
         AppContextStubs(app, profile).register(hooks)
         PackageStubs(app, profile).register(hooks)
@@ -48,18 +48,20 @@ class DexGuardExtension : EmuExtension {
 
         val unpacker = Unpacker(ctx, hooks, config)
 
-        // Native bridge. CRITICAL: by default this is null so the VMs are built exactly as the
-        // validated (pre-unidbg) path - passing any bridge object changes the engine's native-method
-        // dispatch and regresses recovery. It is wired ONLY when a backend (e.g. unidbg) actually
-        // loaded, or when native-replay.properties supplied mappings. The replay object always hooks
-        // reflective Method.invoke (as in the validated build); that is a no-op when it has no mappings.
+        // Native bridge. By default it is null, so the VMs are built exactly as without one: passing any bridge
+        // object changes the engine's native-method dispatch. It is wired only when a backend (such as
+        // jadx-emu-native-unidbg) opened, or when native-replay.properties supplied mappings, whatever nativeBackend
+        // says. The replay also answers reflective Method.invoke of a listed symbol (registered after HiddenDex below,
+        // so a listed symbol wins); with no mappings it does nothing.
         // memoized: every call site shares one resolve (one backend open), evaluated on the first VM build
-        val once = lazy { resolveNativeBridge(ctx, config) }
+        val replay = NativeBridge(ctx).also { it.load() }
+        val once = lazy { resolveNativeBridge(ctx, config, replay) }
         val engineNative: () -> EngineNativeBridge? = { once.value }
 
         val hidden = HiddenDex(ctx.emu.source, ctx.emu.engine, hooks, unpacker.limits, ctx.log, unpacker::onLoad, app, vfs, engineNative, config.persistHiddenVm)
         DexStreams(hidden.composite).register(hooks)
         hidden.register()
+        replay.register(hooks)
 
         // Crypto capture: observe the real Cipher output (return hooks) and feed any decrypted DEX back in.
         val crypto = CryptoCapture(ctx.log, config) { bytes -> hidden.feedDecrypted(bytes) }.also { it.register(hooks) }
@@ -71,9 +73,9 @@ class DexGuardExtension : EmuExtension {
         // decrypts-and-loads off the main thread is followed. Those dispatch calls are otherwise denied
         // no-ops under the host policy, so the Runnable/Callable body (and any loader/crypto hook in it)
         // never runs. Executes on the same composite VM + hooks, in the caller's run.
-        SyncScheduler(hidden.composite, hidden::invokeValue).register(hooks)
+        val scheduler = SyncScheduler(hidden.composite, hidden::invokeValue).also { it.register(hooks) }
 
-        unpacker.attach(hidden, app, profile, crypto, decrypt, engineNative)
+        unpacker.attach(hidden, app, profile, crypto, decrypt, engineNative, scheduler)
         unpacker.registerActions()
 
         // Headless: run the sweep automatically during decompilation when autoUnpack=true.
@@ -86,14 +88,16 @@ class DexGuardExtension : EmuExtension {
      *
      * With `nativeBackend=<id>` the ENGINE backend API is used: `ctx.emu.nativeBackend(id)` opens a
      * `NativeRequest(apk, methods, libs, abi)` and the returned bridge dispatches exactly the named methods.
-     * `nativeBackend=none` keeps the validated bridge-less path; a `native-replay.properties` replay bridge
-     * still applies on top when present.
+     * `nativeBackend=none` opens no backend; a `native-replay.properties` replay bridge still applies when it has
+     * mappings, as it does whenever a backend cannot be opened.
      */
-    private fun resolveNativeBridge(ctx: EmuExtensionContext, config: ExtensionConfig): EngineNativeBridge? {
+    internal fun resolveNativeBridge(ctx: EmuExtensionContext, config: ExtensionConfig, replay: NativeBridge): EngineNativeBridge? {
         val which = config.nativeBackend
-        if (which.equals("none", ignoreCase = true)) return null
+        if (which.equals("none", ignoreCase = true)) {
+            if (replay.hasReplay()) ctx.log.info("dexguard-unpacker: nativeBackend=none, native replay ACTIVE")
+            return replay.takeIf { it.hasReplay() }
+        }
 
-        val replay = NativeBridge(ctx).also { it.load() }
         if (config.nativeMethods.isEmpty() || config.nativeLibs.isEmpty()) {
             ctx.log.info(
                 "dexguard-unpacker: nativeBackend='{}' but nativeMethods ({}) / nativeLibs ({}) is empty; using replay only",
@@ -123,8 +127,8 @@ class DexGuardExtension : EmuExtension {
             ctx.log.info("dexguard-unpacker: native bridge ACTIVE ({})", backend.id)
             bridge
         }.getOrElse {
-            ctx.log.warn("dexguard-unpacker: native backend init failed: {} — falling back to replay", it.toString())
-            NativeBridge(ctx).also { r -> r.load() }.takeIf { r -> r.hasReplay() }
+            ctx.log.warn("dexguard-unpacker: native backend init failed: {}, falling back to replay", it.toString())
+            replay.takeIf { r -> r.hasReplay() }
         }
     }
 

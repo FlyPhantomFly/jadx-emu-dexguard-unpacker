@@ -97,4 +97,37 @@ class CryptoCaptureTest {
         assertEquals(1, fed.size, "the joined stream must be fed exactly once")
         assertArrayEquals(dex, fed[0], "update() chunks + the doFinal block must be joined into the whole DEX")
     }
+
+    /** The overloads that write into a caller's array or buffer are observed too. */
+    @Test fun capturesOutputArrayAndByteBufferOverloads() {
+        val dex = minimalDex()
+        // doFinal(input, inOff, inLen, output, outOff) -> count written at outOff
+        run {
+            val fed = ArrayList<ByteArray>(); val hooks = ExtHooks(Hooks())
+            CryptoCapture(nop, config()) { fed.add(it) }.register(hooks)
+            val cipher = Any(); bindCipher(hooks, cipher)
+            val output = ByteArray(dex.size + 8).also { dex.copyInto(it, 8) }
+            fireReturn(hooks, "Ljavax/crypto/Cipher;->doFinal([BII[BI)I", cipher, listOf(ByteArray(dex.size), 0, dex.size, output, 8), dex.size)
+            assertEquals(1, fed.size); assertArrayEquals(dex, fed[0])
+        }
+        // update(input, off, len, output) chunks, then doFinal() with no input
+        run {
+            val fed = ArrayList<ByteArray>(); val hooks = ExtHooks(Hooks())
+            CryptoCapture(nop, config()) { fed.add(it) }.register(hooks)
+            val cipher = Any(); bindCipher(hooks, cipher)
+            val out1 = dex.copyOfRange(0, 0x40) + ByteArray(4)
+            fireReturn(hooks, "Ljavax/crypto/Cipher;->update([BII[B)I", cipher, listOf(ByteArray(0x40), 0, 0x40, out1), 0x40)
+            fireReturn(hooks, "Ljavax/crypto/Cipher;->doFinal()[B", cipher, emptyList(), dex.copyOfRange(0x40, dex.size))
+            assertEquals(1, fed.size); assertArrayEquals(dex, fed[0])
+        }
+        // doFinal(ByteBuffer in, ByteBuffer out): the output buffer's position moved past the plaintext
+        run {
+            val fed = ArrayList<ByteArray>(); val hooks = ExtHooks(Hooks())
+            CryptoCapture(nop, config()) { fed.add(it) }.register(hooks)
+            val cipher = Any(); bindCipher(hooks, cipher)
+            val out = java.nio.ByteBuffer.allocate(dex.size + 16).put(dex)
+            fireReturn(hooks, "Ljavax/crypto/Cipher;->doFinal(Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;)I", cipher, listOf(java.nio.ByteBuffer.allocate(0), out), dex.size)
+            assertEquals(1, fed.size); assertArrayEquals(dex, fed[0])
+        }
+    }
 }

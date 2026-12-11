@@ -30,5 +30,18 @@ internal object EngineCompat {
         androidEnvUnknown = androidEnvUnknown,
         diagnostics = EngineDiagnostics.sinks(),
         nativeBridge = nativeBridge,
+        hook = RunControl.hook,
     )
+}
+
+/** Stops a run in the middle when the user cancels, instead of after the current invoke returns. */
+internal object RunControl {
+    @Volatile var cancelled = false
+
+    val hook: jadx.plugins.emu.exec.ExecHook = object : jadx.plugins.emu.exec.ExecHook {
+        private var steps = 0
+        override fun onStep(method: jadx.plugins.emu.exec.model.DexMethod, insn: jadx.plugins.emu.exec.model.DalvikInsn, frame: jadx.plugins.emu.exec.Frame, pc: Int) {
+            if ((++steps and 0xfff) == 0 && cancelled) throw jadx.plugins.emu.exec.VmAbort("cancelled")
+        }
+    }
 }

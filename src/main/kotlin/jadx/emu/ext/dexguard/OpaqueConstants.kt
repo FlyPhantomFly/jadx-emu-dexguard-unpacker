@@ -13,7 +13,7 @@ import jadx.plugins.emu.exec.runtime.UnknownVal
  */
 internal object OpaqueConstants {
 
-    fun register(hooks: ExtHooks): Int {
+    fun register(hooks: ExtHooks, profile: DeviceProfile = DeviceProfile()): Int {
         var n = 0
         fun stub(cls: String, name: String, handler: StubHandler) {
             hooks.registerMethod(cls, name) { recv, args ->
@@ -101,9 +101,9 @@ internal object OpaqueConstants {
         stub("Landroid/view/MotionEvent;", "axisFromString") { _, a -> str(a, 0)?.let { s -> AXES.indexOf(s.removePrefix("AXIS_")).takeIf { it >= 0 } ?: -1 } ?: UNKNOWN }
 
         val proc = "Landroid/os/Process;"
-        stub(proc, "myPid") { _, _ -> 4242 }
-        stub(proc, "myTid") { _, _ -> 4242 }
-        stub(proc, "myUid") { _, _ -> 10042 }
+        stub(proc, "myPid") { _, _ -> profile.pid }
+        stub(proc, "myTid") { _, _ -> profile.pid }   // the main thread's tid is the pid
+        stub(proc, "myUid") { _, _ -> profile.uid }
         stub(proc, "getGidForName") { _, _ -> -1 }
         stub(proc, "getThreadPriority") { _, _ -> 0 }
         stub(proc, "getElapsedCpuTime") { _, _ -> VirtualClock.currentThreadTimeMillis() }

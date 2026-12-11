@@ -95,18 +95,7 @@ internal class DecryptCapture(
         }.onFailure { log.debug("cannot write decrypt-capture.json: {}", it.toString()) }
     }
 
-    private fun str(s: String): String {
-        val sb = StringBuilder("\"")
-        for (c in s) when (c) {
-            '\\' -> sb.append("\\\\")
-            '"' -> sb.append("\\\"")
-            '\n' -> sb.append("\\n")
-            '\r' -> sb.append("\\r")
-            '\t' -> sb.append("\\t")
-            else -> if (c < ' ') sb.append("\\u").append("%04x".format(c.code)) else sb.append(c)
-        }
-        return sb.append("\"").toString()
-    }
+    private fun str(s: String): String = jsonStr(s)
 
     private companion object {
         const val MAX_DUMP = 8 * 1024 * 1024

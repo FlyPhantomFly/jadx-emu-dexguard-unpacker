@@ -12,13 +12,14 @@ import java.util.zip.ZipFile
  * signatures) that neither a signature-only scan nor a decompile-everything scan can surface without
  * either missing them or flooding the log. No target-specific names anywhere - pure API heuristics.
  *
- * Falls back to a signature-only pass over the emulator source if the raw dex can't be read.
+ * Falls back to a signature-only pass over the emulator source when no raw dex could be read or parsed.
  * `mode`: "dex" (default) | "signature".
  */
 internal class CandidateScanner(
     private val inputFiles: List<File>,
     private val source: MethodSource,
     private val mode: String = "dex",
+    private val log: org.slf4j.Logger? = null,
 ) {
     data class Hit(val cls: String, val score: Int, val reasons: List<String>)
 
@@ -30,8 +31,16 @@ internal class CandidateScanner(
             reasons.getOrPut(desc) { LinkedHashSet() }.add(why)
         }
         val dexes = if (mode == "signature") emptyList() else collectDexes()
-        if (dexes.isNotEmpty()) dexes.forEach { runCatching { DexRef(it).score(add) } }
-        else signaturePass(add)
+        var parsed = 0
+        dexes.forEachIndexed { i, d ->
+            runCatching { DexRef(d).score(add) }
+                .onSuccess { parsed++ }
+                .onFailure { log?.warn("candidate scan: dex {} of {} ({} bytes) could not be parsed: {}", i + 1, dexes.size, d.size, it.toString()) }
+        }
+        if (parsed == 0) {
+            if (dexes.isNotEmpty()) log?.info("candidate scan: no dex parsed, ranking by method signatures instead")
+            signaturePass(add)
+        }
         return scores.entries.sortedByDescending { it.value }.take(limit)
             .map { Hit(it.key, it.value, (reasons[it.key] ?: emptySet()).toList()) }
     }

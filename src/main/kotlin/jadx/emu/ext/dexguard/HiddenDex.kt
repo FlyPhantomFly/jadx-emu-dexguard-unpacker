@@ -151,7 +151,7 @@ internal class HiddenDex(
         hooks.add("Ljava/lang/ClassLoader;->loadClass(Ljava/lang/String;)Ljava/lang/Class;") { call ->
             if (call.receiver?.let { isLoader(it) } != true) return@add
             val name = call.args.getOrNull(0) as? String ?: return@add
-            call.replace(classNamed(name))
+            loaderClass(name)?.let { call.replace(it) }
         }
         hooks.add(HostShims.METHOD_INVOKE) { call ->
             val h = call.receiver as? DvmMethodHandle ?: return@add
@@ -162,7 +162,14 @@ internal class HiddenDex(
                 when {
                     hm.declaringClass == Class::class.java && hm.name == "getClassLoader" && target is DvmClass -> call.replace(appLoader)
                     hm.name == "loadClass" && target != null && isLoader(target) ->
-                        (args.getOrNull(0) as? String)?.let { call.replace(classNamed(it)) }
+                        (args.getOrNull(0) as? String)?.let { n ->
+                            // thrown by the invoked loadClass, so Method.invoke wraps it as ART does
+                            val c = try { loaderClass(n) } catch (t: DvmThrowable) {
+                                val cause = t.obj as? Throwable
+                                throw DvmThrowable("Ljava/lang/reflect/InvocationTargetException;", null, java.lang.reflect.InvocationTargetException(cause))
+                            }
+                            c?.let { call.replace(it) }
+                        }
                 }
                 return@add
             }
@@ -267,6 +274,21 @@ internal class HiddenDex(
         return false
     }
 
+    /**
+     * What a stand-in loader's `loadClass` answers for [name], as ART's parent-first delegation does: a `java.` or
+     * `javax.` class the host has is that class (the boot parent); a class of the app's dex files comes from the
+     * composite. Another boot-classpath name is left to the engine (null here). Any other name is defined by no dex
+     * the loader can reach, so it throws ClassNotFoundException, never a null `Class`.
+     */
+    private fun loaderClass(name: String): DvmClass? {
+        if (name.startsWith("[")) return null
+        val desc = "L" + name.replace('.', '/') + ";"
+        if ((desc.startsWith("Ljava/") || desc.startsWith("Ljavax/")) && runCatching { jadx.plugins.emu.exec.hostClass(desc) }.isSuccess) return DvmClass(desc)
+        classNamed(name)?.let { return it }
+        if (BOOT_PACKAGES.any { desc.startsWith(it) }) return null
+        throw DvmThrowable("Ljava/lang/ClassNotFoundException;", name, ClassNotFoundException(name))
+    }
+
     private fun classNamed(name: String): DvmClass? {
         val desc = "L" + name.replace('.', '/') + ";"
         return if (composite.classInfo(desc) != null) DvmClass(desc) else null
@@ -323,9 +345,12 @@ internal class HiddenDex(
         return null
     }
 
+    /** Dexes (by sha-256) a load reached again after an earlier load in this session; the unpacker clears it per run. */
+    val seenAgain: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     private fun load(bytes: ByteArray): Boolean {
         val k = key(bytes)
-        if (k in sources) return false
+        if (k in sources) { seenAgain.add(k); return false }
         val tmp = Files.createTempFile("jadx-emu-hidden", ".dex")
         return try {
             Files.write(tmp, bytes)
@@ -560,6 +585,11 @@ internal class HiddenDex(
 
     private companion object {
         const val BASE_LOADER = "Ldalvik/system/BaseDexClassLoader;"
+        /** Packages of the device's boot class path: their classes come from the boot parent, not the app's dex. */
+        val BOOT_PACKAGES = listOf(
+            "Ljava/", "Ljavax/", "Landroid/", "Ldalvik/", "Llibcore/", "Lsun/", "Lcom/android/", "Lorg/apache/harmony/",
+            "Lorg/apache/http/", "Lorg/json/", "Lorg/w3c/", "Lorg/xml/", "Lorg/xmlpull/", "Ljdk/",
+        )
         const val PATH_LIST = "Ldalvik/system/DexPathList;"
         const val CTOR_NEW_INSTANCE = "Ljava/lang/reflect/Constructor;->newInstance([Ljava/lang/Object;)Ljava/lang/Object;"
         const val DEXFILE_INIT = "Ldalvik/system/DexFile;-><init>(Ljava/lang/String;)V"

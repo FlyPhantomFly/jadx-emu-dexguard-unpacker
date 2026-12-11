@@ -15,7 +15,7 @@ internal data class DeviceProfile(
     var device: String = "oriole",
     var product: String = "oriole",
     var hardware: String = "oriole",
-    var fingerprint: String = "google/oriole/oriole:13/TQ3A.230805.001/10316531:user/release-keys",
+    var fingerprint: String = fingerprintFor(sdkInt),
     var tags: String = "release-keys",
     var type: String = "user",
     var androidId: String = "a1b2c3d4e5f60718",
@@ -32,4 +32,22 @@ internal data class DeviceProfile(
     var totalMemoryBytes: Long = 128L * 1024 * 1024,
     var maxMemoryBytes: Long = 256L * 1024 * 1024,
     var availableProcessors: Int = 8,
-)
+) {
+    companion object {
+        /** The profile's Pixel 6 runs Android 13 (API 33); an app whose minSdk is higher gets the release it needs to install. */
+        fun deviceSdk(minSdk: Int): Int = maxOf(33, minSdk)
+
+        /** `Build.VERSION.RELEASE` for an API level. */
+        fun release(sdk: Int): String = when (sdk) {
+            36 -> "16"; 35 -> "15"; 34 -> "14"; 33 -> "13"; 32, 31 -> "12"; 30 -> "11"; 29 -> "10"; 28 -> "9"
+            27 -> "8.1"; 26 -> "8.0"; 25 -> "7.1"; 24 -> "7.0"; 23 -> "6.0"; else -> sdk.toString()
+        }
+
+        /**
+         * The Pixel 6 fingerprint for an API level. API 33 is a real oriole build; for another level the release
+         * field follows the level and the build id stays, so the fingerprint and `Build.VERSION` agree. Set
+         * `device.fingerprint` from a real device when a target checks the build id itself.
+         */
+        fun fingerprintFor(sdk: Int): String = "google/oriole/oriole:${release(sdk)}/TQ3A.230805.001/10316531:user/release-keys"
+    }
+}

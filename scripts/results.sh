@@ -19,7 +19,7 @@ try:
     t = json.load(open(os.path.join(d, "telemetry.json")))
     c = t.get("counters", {})
     print("  telemetry: dex.loaded=%s unresolved=%s" % (c.get("dex.loaded"), t.get("unresolved")))
-    # --- which path produced the dex: crypto (#2) vs custom decrypt (#2) vs loader (#7) ---
+    # --- which path produced the dex: crypto vs custom decrypt vs loader ---
     cr = {k: v for k, v in c.items() if k.startswith("crypto.")}
     sc = {k: v for k, v in c.items() if k.startswith("sched.")}
     dc = {k: v for k, v in c.items() if k.startswith("decrypt.")}
@@ -27,9 +27,9 @@ try:
     cj = os.path.exists(os.path.join(d, "crypto", "crypto.json"))
     dj = os.path.exists(os.path.join(d, "decrypt", "decrypt-capture.json"))
     print("  artifacts: crypto.json=%s decrypt-capture.json=%s" % (cj, dj))
-    if cr.get("crypto.fedDex", 0):       v = "javax.crypto fed dex (CryptoCapture / #2 after-hook fired)"
-    elif dc.get("decrypt.captured", 0):  v = "custom decrypt observed (DecryptCapture / #2 after-hook fired)"
-    elif c.get("dex.loaded", 0):         v = "loader path (InMemoryDexClassLoader/DexFile / #7); no javax.crypto on the dex path"
+    if cr.get("crypto.fedDex", 0):       v = "javax.crypto fed dex (CryptoCapture after-hook fired)"
+    elif dc.get("decrypt.captured", 0):  v = "custom decrypt observed (DecryptCapture after-hook fired)"
+    elif c.get("dex.loaded", 0):         v = "loader path (InMemoryDexClassLoader/DexFile); no javax.crypto on the dex path"
     else:                                v = "no dex recovered"
     print("  => path: %s" % v)
     lim = [e for e in t.get("events", []) if e.startswith("limit")]

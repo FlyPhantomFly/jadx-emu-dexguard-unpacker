@@ -33,7 +33,8 @@ internal class CryptoCapture(
 ) {
     private data class KeyMat(val bytes: ByteArray, val algo: String)
     private data class CipherState(val transformation: String?, val opmode: Int, val key: ByteArray, val keyAlgo: String, val iv: ByteArray?)
-    private class Captured(val transformation: String?, val opmode: Int, val keyHex: String?, val ivHex: String?, val inLen: Int, val out: ByteArray, val dexLike: Boolean)
+    // out is kept only when flush will dump it (a non-dex plaintext up to MAX_DUMP); a dex payload is already a hidden-*.dex
+    private class Captured(val transformation: String?, val opmode: Int, val keyHex: String?, val ivHex: String?, val inLen: Int, val outLen: Int, val outSha: String, val out: ByteArray?, val dexLike: Boolean)
 
     private val keySpecs = java.util.IdentityHashMap<Any, KeyMat>()
     private val ivSpecs = java.util.IdentityHashMap<Any, ByteArray>()
@@ -97,19 +98,12 @@ internal class CryptoCapture(
         // --- real output capture (return-hooks) ---
         // update(): accumulate each real chunk so a streamed decrypt is captured whole. Observe only.
         for (sig in UPDATE_SIGS) hooks.addReturn(sig) { call, result ->
-            val recv = call.receiver
-            if (recv != null && result is ByteArray && result.isNotEmpty()) {
-                streamBufs.getOrPut(recv) { ByteArrayOutputStream() }.write(result)
-            }
+            outputOf(sig, call.args, result)?.let { chunk -> call.receiver?.let { streamBufs.getOrPut(it) { ByteArrayOutputStream() }.write(chunk) } }
             result
         }
         // doFinal(): the real plaintext. Join any accumulated update() output, check, feed. Observe only.
-        hooks.addReturn("Ljavax/crypto/Cipher;->doFinal([B)[B") { call, result ->
-            if (result is ByteArray) onDoFinal(call.receiver, (call.args.getOrNull(0) as? ByteArray)?.size ?: result.size, result)
-            result
-        }
-        hooks.addReturn("Ljavax/crypto/Cipher;->doFinal([BII)[B") { call, result ->
-            if (result is ByteArray) onDoFinal(call.receiver, (call.args.getOrNull(2) as? Int) ?: result.size, result)
+        for (sig in DOFINAL_SIGS) hooks.addReturn(sig) { call, result ->
+            outputOf(sig, call.args, result)?.let { onDoFinal(call.receiver, inputLength(sig, call.args) ?: it.size, it) }
             result
         }
     }
@@ -126,7 +120,8 @@ internal class CryptoCapture(
         val out = if (buf != null && buf.size() > 0) buf.apply { write(finalOut) }.toByteArray() else finalOut
         val dexLike = DexBytes.isDex(out) || (DexBytes.looksLikeZip(out) && DexBytes.dexesFromZip(out).isNotEmpty())
         val st = cipher?.let { ciphers[it] }
-        captured.add(Captured(st?.transformation, st?.opmode ?: -1, st?.key?.let { hex(it) }, st?.iv?.let { hex(it) }, inLen, out, dexLike))
+        val keep = (!dexLike || !config.feedDecryptedDex) && out.size <= MAX_DUMP
+        captured.add(Captured(st?.transformation, st?.opmode ?: -1, st?.key?.let { hex(it) }, st?.iv?.let { hex(it) }, inLen, out.size, DexBytes.sha256(out), if (keep) out else null, dexLike))
         Telemetry.count("crypto.captured")
         Telemetry.event("crypto", "${st?.transformation ?: "?"} op=${st?.opmode ?: -1} $inLen->${out.size}${if (dexLike) " DEX" else ""}")
         if (dexLike && config.feedDecryptedDex) {
@@ -160,17 +155,15 @@ internal class CryptoCapture(
             Files.createDirectories(dir)
             val sb = StringBuilder("[\n")
             snapshot.forEachIndexed { i, c ->
-                val sha = DexBytes.sha256(c.out)
-                if ((!c.dexLike || !config.feedDecryptedDex) && c.out.size <= MAX_DUMP) {
-                    runCatching { Files.write(dir.resolve("plain-${sha.substring(0, 12)}.bin"), c.out) }
-                }
+                val sha = c.outSha
+                c.out?.let { out -> runCatching { Files.write(dir.resolve("plain-${sha.substring(0, 12)}.bin"), out) } }
                 sb.append("  {")
                     .append("\"transformation\": ").append(if (c.transformation == null) "null" else str(c.transformation))
                     .append(", \"opmode\": ").append(c.opmode)
                     .append(", \"keyHex\": ").append(if (c.keyHex == null) "null" else str(c.keyHex))
                     .append(", \"ivHex\": ").append(if (c.ivHex == null) "null" else str(c.ivHex))
                     .append(", \"inLen\": ").append(c.inLen)
-                    .append(", \"outLen\": ").append(c.out.size)
+                    .append(", \"outLen\": ").append(c.outLen)
                     .append(", \"outSha256\": ").append(str(sha))
                     .append(", \"dexLike\": ").append(c.dexLike)
                     .append("}")
@@ -183,18 +176,7 @@ internal class CryptoCapture(
     }
 
     private fun hex(b: ByteArray): String = b.joinToString("") { "%02x".format(it) }
-    private fun str(s: String): String {
-        val sb = StringBuilder("\"")
-        for (c in s) when (c) {
-            '\\' -> sb.append("\\\\")
-            '"' -> sb.append("\\\"")
-            '\n' -> sb.append("\\n")
-            '\r' -> sb.append("\\r")
-            '\t' -> sb.append("\\t")
-            else -> if (c < ' ') sb.append("\\u").append("%04x".format(c.code)) else sb.append(c)
-        }
-        return sb.append("\"").toString()
-    }
+    private fun str(s: String): String = jsonStr(s)
 
     companion object {
         private const val MAX_DUMP = 8 * 1024 * 1024
@@ -209,7 +191,47 @@ internal class CryptoCapture(
         private val UPDATE_SIGS = listOf(
             "Ljavax/crypto/Cipher;->update([B)[B",
             "Ljavax/crypto/Cipher;->update([BII)[B",
+            "Ljavax/crypto/Cipher;->update([BII[B)I",
+            "Ljavax/crypto/Cipher;->update([BII[BI)I",
+            "Ljavax/crypto/Cipher;->update(Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;)I",
         )
+        private val DOFINAL_SIGS = listOf(
+            "Ljavax/crypto/Cipher;->doFinal()[B",
+            "Ljavax/crypto/Cipher;->doFinal([B)[B",
+            "Ljavax/crypto/Cipher;->doFinal([BII)[B",
+            "Ljavax/crypto/Cipher;->doFinal([BI)I",
+            "Ljavax/crypto/Cipher;->doFinal([BII[B)I",
+            "Ljavax/crypto/Cipher;->doFinal([BII[BI)I",
+            "Ljavax/crypto/Cipher;->doFinal(Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;)I",
+        )
+
+        /**
+         * The bytes a Cipher call produced: the returned array, or for the overloads that write into an output array
+         * or buffer, the returned count of bytes at the output offset (a buffer's position has moved past them).
+         */
+        internal fun outputOf(sig: String, args: List<Any?>, result: Any?): ByteArray? {
+            if (result is ByteArray) return result.takeIf { it.isNotEmpty() }
+            val n = (result as? Int)?.takeIf { it > 0 } ?: return null
+            val shape = sig.substringAfter('(').substringBefore(')')
+            return runCatching {
+                when (shape) {
+                    "[BI" -> (args[0] as ByteArray).copyOfRange(args[1] as Int, (args[1] as Int) + n)
+                    "[BII[B" -> (args[3] as ByteArray).copyOfRange(0, n)
+                    "[BII[BI" -> (args[3] as ByteArray).copyOfRange(args[4] as Int, (args[4] as Int) + n)
+                    "Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;" -> {
+                        val out = (args[1] as java.nio.ByteBuffer).duplicate()
+                        ByteArray(n).also { b -> out.position(out.position() - n); out.get(b) }
+                    }
+                    else -> null
+                }
+            }.getOrNull()
+        }
+
+        private fun inputLength(sig: String, args: List<Any?>): Int? = when (sig.substringAfter('(').substringBefore(')')) {
+            "[B" -> (args.getOrNull(0) as? ByteArray)?.size
+            "[BII", "[BII[B", "[BII[BI" -> args.getOrNull(2) as? Int
+            else -> null
+        }
 
         /** Pure host-side cipher, exposed for unit testing. Returns null on any failure. */
         fun runCipher(transformation: String, opmode: Int, key: ByteArray, keyAlgo: String, iv: ByteArray?, input: ByteArray): ByteArray? =

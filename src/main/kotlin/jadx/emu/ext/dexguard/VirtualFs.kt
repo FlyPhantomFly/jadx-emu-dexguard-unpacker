@@ -25,8 +25,15 @@ internal class VirtualFs {
     private var curBuf: ByteArrayOutputStream? = null
     private var lastFilePath: String? = null   // bridges File("path") -> FileOutputStream(file)
 
-    fun read(path: String): ByteArray? =
-        files[path] ?: files.entries.firstOrNull { it.key.substringAfterLast('/') == path.substringAfterLast('/') }?.value
+    /**
+     * The file at [path]; else the one file with the same name, since an app may name its own file through another
+     * path (a symlinked data dir, a relative path). Two files with that name are ambiguous and answer null.
+     */
+    fun read(path: String): ByteArray? {
+        files[path]?.let { return it }
+        val name = path.substringAfterLast('/')
+        return files.entries.filter { it.key.substringAfterLast('/') == name }.singleOrNull()?.value
+    }
 
     fun put(path: String, bytes: ByteArray) { files[path] = bytes }
 
