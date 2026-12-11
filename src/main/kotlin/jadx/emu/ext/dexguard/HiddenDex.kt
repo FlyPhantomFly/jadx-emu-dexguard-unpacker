@@ -318,8 +318,9 @@ internal class HiddenDex(
     private fun loadFromPathSpec(spec: String): List<DexInputSource>? {
         val out = ArrayList<DexInputSource>()
         var complete = true
-        for (raw in spec.split(':')) {
-            val path = raw.trim()
+        // As ART's DexPathList: split on ':' and skip empty elements, nothing else. A file name may end in
+        // spaces or invisible characters, and trimming it would name another file.
+        for (path in spec.split(':')) {
             if (path.isEmpty()) continue
             val bytes = vfs.read(path)
                 ?: app.resourceBytes(path.substringAfterLast('!').trimStart('/'))

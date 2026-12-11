@@ -1,5 +1,9 @@
 # Changes
 
+## 2.3.6
+
+A dex path is used exactly as the app gives it. A path list is split on `:` and empty elements are skipped, as ART's DexPathList does; before, each element was also trimmed, so a file whose name ends in spaces or invisible characters was looked up under another name and never loaded. `DexPathSpecTest` pins names ending in spaces and in zero-width spaces.
+
 ## 2.3.5
 
 A File built through reflection keeps its path, as on ART. `new File(parent, child)` names the parent's own path plus the child; before, the reflective constructor joined the child onto whichever File had been built last and returned an object with no path, so `getAbsolutePath()` answered an empty string and a stream opened on that File wrote under the wrong name. A loader that writes a decrypted dex to `code_cache` and passes the File's path to `DexFile.loadDex` now loads it from that path. `ReflectiveFilePathTest` pins the path and the stream.
