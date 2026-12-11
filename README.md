@@ -18,7 +18,7 @@ You need jadx 1.5.6 or newer with the jadx-emu engine installed and published to
 ./scripts/smoke.sh                              # must end with SMOKE: PASS
 ```
 
-Use the path to your own jadx-emu checkout. Restart jadx afterwards. The log should show `jadx-emu 0.4.12 loaded: ...` (or newer) and `dexguard-unpacker v2.3.4`.
+Use the path to your own jadx-emu checkout. Restart jadx afterwards. The log should show `jadx-emu 0.4.12 loaded: ...` (or newer) and `dexguard-unpacker v2.3.5`.
 
 ## Use
 

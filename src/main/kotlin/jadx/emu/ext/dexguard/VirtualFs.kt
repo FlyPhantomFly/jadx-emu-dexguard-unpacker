@@ -44,22 +44,26 @@ internal class VirtualFs {
                 "Ljava/io/FileOutputStream;" -> {
                     val path = when (h.params.firstOrNull()) {
                         "Ljava/lang/String;" -> inner.getOrNull(0) as? String
-                        "Ljava/io/File;" -> lastFilePath
+                        "Ljava/io/File;" -> pathOf(inner.getOrNull(0))
                         else -> null
                     } ?: "/data/data/app/files/out.bin"
                     open(path, inner.getOrNull(1) == true)
                     call.replace(DvmObject("Ljava/io/FileOutputStream;"))
                 }
                 "Ljava/io/File;" -> {
-                    when (h.params.firstOrNull()) {
-                        "Ljava/lang/String;" -> lastFilePath = inner.getOrNull(0) as? String
-                        "Ljava/io/File;" -> {
-                            val parent = lastFilePath
-                            val child = inner.getOrNull(1) as? String
-                            lastFilePath = if (parent.isNullOrEmpty()) child else "$parent/$child"
-                        }
+                    // As on ART: File(String), File(String parent, String child) and File(File parent, String child)
+                    // name parent.getPath() + "/" + child. The File is a plain host value carrying that path
+                    // (building one does no I/O); it stays opaque only when an argument is not known.
+                    val path = when (h.params) {
+                        listOf("Ljava/lang/String;") -> inner.getOrNull(0) as? String
+                        listOf("Ljava/lang/String;", "Ljava/lang/String;") -> join(inner.getOrNull(0) as? String, inner.getOrNull(1))
+                        listOf("Ljava/io/File;", "Ljava/lang/String;") ->
+                            if (inner.getOrNull(0) == null) join(null, inner.getOrNull(1))
+                            else (inner.getOrNull(0) as? java.io.File)?.let { join(it.path, inner.getOrNull(1)) }
+                        else -> null
                     }
-                    call.replace(DvmObject("Ljava/io/File;"))
+                    lastFilePath = path
+                    call.replace(path?.let { java.io.File(it) } ?: DvmObject("Ljava/io/File;"))
                 }
             }
         }
@@ -96,10 +100,10 @@ internal class VirtualFs {
             (call.args.getOrNull(0) as? String)?.let { open(it, call.args.getOrNull(1) == true) }; call.replace(null)
         }
         hooks.add("Ljava/io/FileOutputStream;-><init>(Ljava/io/File;)V") { call ->
-            open(lastFilePath ?: "/data/data/app/files/out.bin", false); call.replace(null)
+            open(pathOf(call.args.getOrNull(0)) ?: "/data/data/app/files/out.bin", false); call.replace(null)
         }
         hooks.add("Ljava/io/FileOutputStream;-><init>(Ljava/io/File;Z)V") { call ->
-            open(lastFilePath ?: "/data/data/app/files/out.bin", call.args.getOrNull(1) == true); call.replace(null)
+            open(pathOf(call.args.getOrNull(0)) ?: "/data/data/app/files/out.bin", call.args.getOrNull(1) == true); call.replace(null)
         }
 
         // write / flush / close: capture bytes, never touch the host filesystem.
@@ -122,6 +126,15 @@ internal class VirtualFs {
         }
         hooks.add("Ljava/io/FileOutputStream;->flush()V") { call -> call.replace(null) }
         hooks.add("Ljava/io/FileOutputStream;->close()V") { call -> commit(); call.replace(null) }
+    }
+
+    /** The path a File argument names: its own path when it is a known File, else the last File built. */
+    private fun pathOf(file: Any?): String? = (file as? java.io.File)?.path ?: lastFilePath
+
+    /** java.io.File's join: a null or empty parent gives the child alone. */
+    private fun join(parent: String?, child: Any?): String? {
+        val c = child as? String ?: return null
+        return if (parent.isNullOrEmpty()) c else "${parent.trimEnd('/')}/$c"
     }
 
     private fun open(path: String, append: Boolean) {

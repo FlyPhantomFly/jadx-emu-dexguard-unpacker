@@ -1,5 +1,9 @@
 # Changes
 
+## 2.3.5
+
+A File built through reflection keeps its path, as on ART. `new File(parent, child)` names the parent's own path plus the child; before, the reflective constructor joined the child onto whichever File had been built last and returned an object with no path, so `getAbsolutePath()` answered an empty string and a stream opened on that File wrote under the wrong name. A loader that writes a decrypted dex to `code_cache` and passes the File's path to `DexFile.loadDex` now loads it from that path. `ReflectiveFilePathTest` pins the path and the stream.
+
 ## 2.3.4
 
 `DexFile.loadClass` answers as ART does. It searches only that DexFile and returns null when the class is not in it; before, it searched every loaded dex and answered Unknown when nothing matched, so an initializer that branches on that null stopped there. A DexFile built from bytes or paths that are all known now remembers which dexes it holds: a class it defines is returned, any other name gives null, and a DexFile of unknown content still answers Unknown. `DexFileLoadClassTest` pins the three cases.
