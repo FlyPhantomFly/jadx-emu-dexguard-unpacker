@@ -1,5 +1,9 @@
 # Changes
 
+## 2.3.8
+
+`ClassLoader.findLoadedClass` answers as ART does. On an app-defined loader (a ClassLoader subclass in the app) it returns the classes `Class.forName(name, init, loader)` resolved through that loader, and null otherwise: such a loader cannot define classes on Android. On a dex loader it returns a class the loader's dex files or its parent chain define, and null otherwise. A null name throws NullPointerException. Before, the call reached the host and was denied, the loader object turned Unknown, and every protected `loadClass` aborted on its first branch. `FindLoadedClassTest` pins all four cases.
+
 ## 2.3.7
 
 A dex override reached through the stream shim runs in the VM that called it, as a device runs it in the caller's runtime. A reflective `Method.invoke` of a host method on a dex object (an app calling `ClassLoader.loadClass` on its own loader), and a host read of an emulated stream, used to run the dex code in a separate VM over the app-only source, so the override's calls into its own hidden class went to the host and the call aborted. `DexStreamsCallerVmTest` pins both paths.

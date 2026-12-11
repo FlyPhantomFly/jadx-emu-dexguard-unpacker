@@ -39,6 +39,14 @@ internal class HiddenDex(
     /** The dexes each emulated DexFile of fully known content holds (see [bindDexFile]). */
     private val dexFileSources = java.util.IdentityHashMap<Any, List<DexInputSource>>()
 
+    /**
+     * The class table of each app-defined loader object (a ClassLoader subclass in the app's dex): the classes the
+     * class linker resolved through it, which on ART are the successful `Class.forName(name, init, loader)` calls.
+     * Such a loader cannot define classes on Android, so this is all `findLoadedClass` can find. Weak keys: a run's
+     * loaders drop out with the run.
+     */
+    private val loaderTables: MutableMap<DvmObject, MutableMap<String, Any>> = java.util.Collections.synchronizedMap(java.util.WeakHashMap())
+
     /** Exposed so DexStreams and NativeBridge see hidden classes too (not just the base dex). */
     val composite: MethodSource = Composite()
     private var hiddenVm: Vm? = null
@@ -110,6 +118,36 @@ internal class HiddenDex(
             }
         }
 
+        // ClassLoader.findLoadedClass as ART's VMClassLoader.findLoadedClass answers it. An app-defined loader: its class
+        // table (see loaderTables), else null. A dex loader (the stand-ins in `loaders`): a class its dex files or its
+        // parent chain define, else null (the dexes are the run's composite, as for loadClass below). A null name throws
+        // NullPointerException. Unknown names, and platform names the host cannot vouch for, are left alone.
+        hooks.add(FIND_LOADED_CLASS) { call ->
+            val loader = call.receiver ?: return@add
+            val appDefined = loader is DvmObject && isLoader(loader)
+            if (!appDefined && loader !in loaders) return@add
+            val name = call.args.getOrNull(0)
+            if (name == null) throw DvmThrowable("Ljava/lang/NullPointerException;", "name == null")
+            if (name !is String) return@add
+            if (appDefined) { call.replace(loaderTables[loader]?.get(name)); return@add }
+            if (name.startsWith("[")) return@add
+            val desc = "L" + name.replace('.', '/') + ";"
+            when {
+                composite.classInfo(desc) != null -> call.replace(DvmClass(desc))
+                desc.startsWith("Ljava/") || desc.startsWith("Ljavax/") ->
+                    if (runCatching { jadx.plugins.emu.exec.hostClass(desc) }.isSuccess) call.replace(DvmClass(desc)) else call.replace(null)
+                BOOT_PREFIXES.any { desc.startsWith(it) } -> return@add
+                else -> call.replace(null)
+            }
+        }
+        hooks.addReturn(FOR_NAME_LOADER) { call, result ->
+            val loader = call.args.getOrNull(2) as? DvmObject
+            val name = call.args.getOrNull(0) as? String
+            if (loader != null && name != null && result is DvmClass && isLoader(loader)) {
+                loaderTables.getOrPut(loader) { java.util.concurrent.ConcurrentHashMap() }[name] = result
+            }
+            result
+        }
         hooks.add("Ljava/lang/ClassLoader;->loadClass(Ljava/lang/String;)Ljava/lang/Class;") { call ->
             if (call.receiver?.let { isLoader(it) } != true) return@add
             val name = call.args.getOrNull(0) as? String ?: return@add
@@ -529,6 +567,10 @@ internal class HiddenDex(
         const val DEXFILE = "Ldalvik/system/DexFile;"
         const val DEXFILE_INMEM_CTOR = "Ldalvik/system/DexFile;-><init>(Ljava/nio/ByteBuffer;)V"
         const val DEXFILE_LOADCLASS = "Ldalvik/system/DexFile;->loadClass(Ljava/lang/String;Ljava/lang/ClassLoader;)Ljava/lang/Class;"
+        /** Platform packages besides java and javax: a name here may be a boot class the host does not have. */
+        val BOOT_PREFIXES = listOf("Landroid/", "Lcom/android/", "Ldalvik/", "Llibcore/", "Lorg/json/", "Lorg/xml/", "Lorg/w3c/", "Lorg/apache/", "Lsun/")
+        const val FIND_LOADED_CLASS = "Ljava/lang/ClassLoader;->findLoadedClass(Ljava/lang/String;)Ljava/lang/Class;"
+        const val FOR_NAME_LOADER = "Ljava/lang/Class;->forName(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;"
         const val ADD_DEX_PATH = "Ldalvik/system/BaseDexClassLoader;->addDexPath(Ljava/lang/String;)V"
         val LOADER_CLASSES = setOf(
             "Ldalvik/system/InMemoryDexClassLoader;", "Ldalvik/system/DexClassLoader;",
