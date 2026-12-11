@@ -36,6 +36,9 @@ internal class HiddenDex(
     private val appLoader: Any by lazy { newLoader() }
     private val sources = LinkedHashMap<String, DexInputSource>()
 
+    /** The dexes each emulated DexFile of fully known content holds (see [bindDexFile]). */
+    private val dexFileSources = java.util.IdentityHashMap<Any, List<DexInputSource>>()
+
     /** Exposed so DexStreams and NativeBridge see hidden classes too (not just the base dex). */
     val composite: MethodSource = Composite()
     private var hiddenVm: Vm? = null
@@ -59,21 +62,27 @@ internal class HiddenDex(
         for (sig in FILE_PATH_CTORS) hooks.add(sig) { call ->
             (call.args.getOrNull(0) as? String)?.let { loadFromPathSpec(it) }
         }
-        hooks.add(DEXFILE_INIT) { call -> (call.args.getOrNull(0) as? String)?.let { loadFromPathSpec(it) } }
+        hooks.add(DEXFILE_INIT) { call ->
+            val spec = call.args.getOrNull(0) as? String ?: return@add
+            bindDexFile(call.receiver, loadFromPathSpec(spec))
+        }
         hooks.add(DEXFILE_LOADDEX) { call -> (call.args.getOrNull(0) as? String)?.let { loadFromPathSpec(it) } }
 
         // (4) in-memory DexFile: direct `new DexFile(buf)`, reflective DexFile(buf / buf[]) construction,
         // and loadClass(name, loader) on the resulting DexFile. The engine fires ctor hooks before its
         // own (denied) host construction, so the dex is captured; loadClass returns the loaded Class.
-        hooks.add(DEXFILE_INMEM_CTOR) { call -> for (dex in dexBytesOf(call.args)) load(dex) }
+        hooks.add(DEXFILE_INMEM_CTOR) { call -> bindDexFile(call.receiver, loadKnown(call.args)) }
         hooks.add(CTOR_NEW_INSTANCE) { call ->
             val h = call.receiver as? DvmCtorHandle ?: return@add
             if (h.owner != DEXFILE) return@add
-            val dexes = dexBytesOf((call.args.getOrNull(0) as? Array<*>)?.toList() ?: emptyList())
-            if (dexes.isNotEmpty()) { dexes.forEach { load(it) }; call.replace(DvmObject(DEXFILE)) }
+            val inner = (call.args.getOrNull(0) as? Array<*>)?.toList() ?: emptyList()
+            if (dexBytesOf(inner).isEmpty()) return@add
+            val dexFile = DvmObject(DEXFILE)
+            bindDexFile(dexFile, loadKnown(inner))
+            call.replace(dexFile)
         }
         hooks.add(DEXFILE_LOADCLASS) { call ->
-            (call.args.getOrNull(0) as? String)?.let { name -> classNamed(name)?.let { call.replace(it) } }
+            (call.args.getOrNull(0) as? String)?.let { name -> dexFileLoadClass(call.receiver, name, call::replace) }
         }
         // name-only: the symbol-only handles carry Object as the return type, so an
         // exact-signature key would never match through the reflective dismantle
@@ -93,10 +102,11 @@ internal class HiddenDex(
             val inner = (call.args.getOrNull(1) as? Array<*>)?.toList() ?: emptyList()
             when (symbol.name) {
                 "loadDex", "openDexFile" -> {
-                    (inner.getOrNull(0) as? String)?.let { loadFromPathSpec(it) }
-                    call.replace(DvmObject(DEXFILE))
+                    val dexFile = DvmObject(DEXFILE)
+                    (inner.getOrNull(0) as? String)?.let { bindDexFile(dexFile, loadFromPathSpec(it)) }
+                    call.replace(dexFile)
                 }
-                "loadClass" -> (inner.getOrNull(0) as? String)?.let { name -> classNamed(name)?.let { call.replace(it) } }
+                "loadClass" -> (inner.getOrNull(0) as? String)?.let { name -> dexFileLoadClass(call.args.getOrNull(0), name, call::replace) }
             }
         }
 
@@ -300,16 +310,57 @@ internal class HiddenDex(
         }
     }
 
-    /** Resolve a dalvik path spec (colon-separated) from the virtual FS or the APK, then load every DEX found. */
-    private fun loadFromPathSpec(spec: String) {
+    /**
+     * Resolve a dalvik path spec (colon-separated) from the virtual FS or the APK, then load every DEX found.
+     * Returns the sources of every dex the spec names, or null when any path did not resolve or parse
+     * (the content is then not fully known).
+     */
+    private fun loadFromPathSpec(spec: String): List<DexInputSource>? {
+        val out = ArrayList<DexInputSource>()
+        var complete = true
         for (raw in spec.split(':')) {
             val path = raw.trim()
             if (path.isEmpty()) continue
             val bytes = vfs.read(path)
                 ?: app.resourceBytes(path.substringAfterLast('!').trimStart('/'))
-                ?: continue
-            for (dex in DexBytes.extract(bytes)) load(dex)
+            if (bytes == null) { complete = false; continue }
+            val dexes = DexBytes.extract(bytes)
+            if (dexes.isEmpty()) complete = false
+            for (dex in dexes) { load(dex); sources[key(dex)]?.let { out += it } ?: run { complete = false } }
         }
+        return out.takeIf { complete && it.isNotEmpty() }
+    }
+
+    /**
+     * Load the dexes in a DexFile constructor's [args] and return their sources, or null when the
+     * content is not fully known (an Unknown argument or element, or a dex that did not parse).
+     */
+    private fun loadKnown(args: List<Any?>): List<DexInputSource>? {
+        fun unknown(v: Any?): Boolean = v is UnknownVal || (v is Array<*> && v.any { unknown(it) })
+        val dexes = dexBytesOf(args)
+        val out = dexes.map { load(it); sources[key(it)] }
+        if (args.any { unknown(it) } || out.isEmpty() || out.any { it == null }) return null
+        return out.filterNotNull()
+    }
+
+    /** Remember which dexes an emulated DexFile holds, when its content is fully known. */
+    private fun bindDexFile(dexFile: Any?, srcs: List<DexInputSource>?) {
+        if (dexFile is DvmObject && srcs != null) dexFileSources[dexFile] = srcs
+    }
+
+    /**
+     * `DexFile.loadClass(name, loader)` as on ART: it searches only that DexFile and returns null when
+     * the class is not there. A DexFile of known content answers the class or null; one whose content
+     * is not known resolves the name across the composite source, and declines when it is not there.
+     */
+    private fun dexFileLoadClass(dexFile: Any?, name: String, replace: (Any?) -> Unit) {
+        val desc = "L" + name.replace('.', '/') + ";"
+        val srcs = dexFileSources[dexFile]
+        if (srcs != null) {
+            replace(if (srcs.any { it.classInfo(desc) != null }) DvmClass(desc) else null)
+            return
+        }
+        classNamed(name)?.let { replace(it) }
     }
 
     private fun dexBytesOf(args: List<Any?>): List<ByteArray> = args.flatMap { a ->
