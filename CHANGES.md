@@ -1,5 +1,9 @@
 # Changes
 
+## 2.3.7
+
+A dex override reached through the stream shim runs in the VM that called it, as a device runs it in the caller's runtime. A reflective `Method.invoke` of a host method on a dex object (an app calling `ClassLoader.loadClass` on its own loader), and a host read of an emulated stream, used to run the dex code in a separate VM over the app-only source, so the override's calls into its own hidden class went to the host and the call aborted. `DexStreamsCallerVmTest` pins both paths.
+
 ## 2.3.6
 
 A dex path is used exactly as the app gives it. A path list is split on `:` and empty elements are skipped, as ART's DexPathList does; before, each element was also trimmed, so a file whose name ends in spaces or invisible characters was looked up under another name and never loaded. `DexPathSpecTest` pins names ending in spaces and in zero-width spaces.

@@ -107,11 +107,11 @@ class DexStreamsShimTest {
 
     private val hooks = ExtHooks(Hooks())
     private val vm: Vm = EngineContext(source, limits, HostBoundary(), hooks.raw).newVm(limits, androidEnvUnknown = false)
-    private val streams = DexStreams(source) { vm }.also { it.register(hooks) }
+    private val streams = DexStreams(source).also { it.register(hooks) }
 
     private fun emulated(kind: Int, inner: ByteArrayInputStream): DexStreams.DexInputStream {
         val obj = vm.invoke(EmuTestDex.method(source, "LF;", "make(ILjava/io/InputStream;)Ljava/io/InputStream;"), listOf(kind, inner))
-        return streams.DexInputStream(assertInstanceOfDvm(obj))
+        return streams.DexInputStream(assertInstanceOfDvm(obj), vm)
     }
 
     private fun assertInstanceOfDvm(v: Any?): DvmObject {

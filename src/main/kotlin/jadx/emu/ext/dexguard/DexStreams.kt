@@ -10,7 +10,12 @@ import jadx.plugins.emu.exec.runtime.DvmObject
 import jadx.plugins.emu.exec.runtime.UnknownVal
 import java.io.InputStream
 
-internal class DexStreams(private val source: MethodSource, private val vm: () -> Vm) {
+/**
+ * Lets host code drive emulated streams and reflective calls on dex objects. The dex code always runs in the
+ * VM that called it (for a stream, the VM that created the host wrapper), as a device runs it in the caller's
+ * runtime: that VM sees the hidden dexes loaded during the run, so the override's own calls resolve.
+ */
+internal class DexStreams(private val source: MethodSource) {
 
     fun register(hooks: ExtHooks) {
         hooks.add("Ljava/io/FilterInputStream;-><init>(Ljava/io/InputStream;)V") { call ->
@@ -27,7 +32,7 @@ internal class DexStreams(private val source: MethodSource, private val vm: () -
             val args = (call.args.getOrNull(1) as? Array<*>)?.toList() ?: emptyList()
             val shortId = m.name + "(" + m.parameterTypes.joinToString("") { desc(it) } + ")" + desc(m.returnType)
             val impl = resolve(target.type, shortId) ?: return@add
-            call.replace(vm().invoke(impl, args, target))
+            call.replace(call.vm.invoke(impl, args, target))
         }
         hooks.add("Ljava/lang/reflect/Constructor;->newInstance([Ljava/lang/Object;)Ljava/lang/Object;") { call ->
             val h = call.receiver as? DvmCtorHandle ?: return@add
@@ -36,7 +41,7 @@ internal class DexStreams(private val source: MethodSource, private val vm: () -
             val cls = runCatching { hostClass(h.owner) }.getOrNull() ?: return@add
             val params = h.params.map { runCatching { hostClass(it) }.getOrNull() ?: return@add }.toTypedArray()
             val ctor = runCatching { cls.getConstructor(*params) }.getOrNull() ?: return@add
-            val adapted = args.map { if (it is DvmObject && isDexStream(it)) DexInputStream(it) else it }
+            val adapted = args.map { if (it is DvmObject && isDexStream(it)) DexInputStream(it, call.vm) else it }
             runCatching { ctor.newInstance(*adapted.toTypedArray()) }.onSuccess { call.replace(it) }
         }
     }
@@ -69,7 +74,7 @@ internal class DexStreams(private val source: MethodSource, private val vm: () -
         else -> "L" + c.name.replace('.', '/') + ";"
     }
 
-    inner class DexInputStream(val obj: DvmObject) : InputStream() {
+    inner class DexInputStream(val obj: DvmObject, private val vm: Vm) : InputStream() {
         override fun read(): Int = call("read()I", emptyList()) as? Int ?: -1
 
         override fun read(b: ByteArray, off: Int, len: Int): Int = call("read([BII)I", listOf(b, off, len)) as? Int ?: -1
@@ -82,7 +87,7 @@ internal class DexStreams(private val source: MethodSource, private val vm: () -
 
         private fun call(shortId: String, args: List<Any?>): Any? {
             val m = resolve(obj.type, shortId) ?: return fallback(shortId, args)
-            val r = vm().invoke(m, args, obj)
+            val r = vm.invoke(m, args, obj)
             return if (r is UnknownVal) throw java.io.IOException("emulated $shortId failed") else r
         }
 

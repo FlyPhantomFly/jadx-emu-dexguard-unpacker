@@ -9,7 +9,7 @@ import jadx.plugins.emu.exec.NativeBridge as EngineNativeBridge
 import java.io.File
 import java.nio.file.Files
 
-const val DEXGUARD_UNPACKER_VERSION = "2.3.6"
+const val DEXGUARD_UNPACKER_VERSION = "2.3.7"
 
 class DexGuardExtension : EmuExtension {
 
@@ -58,9 +58,7 @@ class DexGuardExtension : EmuExtension {
         val engineNative: () -> EngineNativeBridge? = { once.value }
 
         val hidden = HiddenDex(ctx.emu.source, ctx.emu.engine, hooks, unpacker.limits, ctx.log, unpacker::onLoad, app, vfs, engineNative, config.persistHiddenVm)
-        val engineCtx = ctx.emu.engine
-        val streamVm by lazy { EngineCompat.newVm(engineCtx, unpacker.limits, null, hooks.raw, true) }
-        DexStreams(hidden.composite) { streamVm }.register(hooks)
+        DexStreams(hidden.composite).register(hooks)
         hidden.register()
 
         // Crypto capture: observe the real Cipher output (return hooks) and feed any decrypted DEX back in.
