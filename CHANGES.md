@@ -1,5 +1,9 @@
 # Changes
 
+## 2.4.1
+
+- A reflective call into a hidden class (`Method.invoke`, `Constructor.newInstance`, a static `Field.get`) runs in the calling VM when that VM can see the class, as on a device. Before, it ran in a separate VM, so a static the caller had just set read as its default value there. The fixpoint's top-level calls, which have no caller, keep the separate VM. `ReflectiveCallerVmTest`.
+
 ## 2.4.0
 
 - `native-replay.properties` works under the default `nativeBackend=none`: its mappings answer direct native calls, and reflective `Method.invoke` of a listed symbol now reaches them too (that hook was never registered). The comments describe the shipped jadx-emu-native-unidbg backend.

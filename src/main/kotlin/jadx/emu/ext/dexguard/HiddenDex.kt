@@ -190,7 +190,7 @@ internal class HiddenDex(
             // never throws and leaves the call alone (the engine keeps its handling).
             val unknown = target is UnknownVal || args.any { it is UnknownVal }
             if (!unknown && !checkReflectAccess(m, target, args)) return@add
-            call.replace(vm().invoke(m, args, if (m.isStatic) null else target))
+            call.replace(vmFor(call.vm, m.declClass).invoke(m, args, if (m.isStatic) null else target))
         }
         hooks.add(CTOR_NEW_INSTANCE) { call ->
             val h = call.receiver as? DvmCtorHandle ?: return@add
@@ -210,7 +210,7 @@ internal class HiddenDex(
                 if (!checkReflectAccess(init, null, args, ctor = true)) return@add
             }
             val obj = DvmObject(h.owner)
-            vm().invoke(init, args, obj)
+            vmFor(call.vm, h.owner).invoke(init, args, obj)
             call.replace(obj)
         }
         for (getter in GETTERS) {
@@ -224,7 +224,7 @@ internal class HiddenDex(
                 if (!isHidden(f.ref.declClass)) return@add
                 val meta = composite.classInfo(f.ref.declClass)?.fields?.firstOrNull { it.ref.name == f.ref.name } ?: return@add
                 val v = if (meta.isStatic) {
-                    val vm = vm()
+                    val vm = vmFor(call.vm, f.ref.declClass)
                     vm.ensureClinit(f.ref.declClass)
                     vm.staticsOf(f.ref.declClass)[meta.ref.key]
                 } else {
@@ -305,6 +305,13 @@ internal class HiddenDex(
             fields["$PATH_LIST.definingContext"] = loader
         }
     }
+
+    /**
+     * The VM a reflective call into a hidden class runs in: the caller's, as on a device, when its source can see the
+     * class (the unpacker's entry VMs read the live composite), so the call shares the caller's statics and
+     * initialized classes; otherwise the hidden VM.
+     */
+    private fun vmFor(caller: Vm, declClass: String): Vm = if (caller.source.classInfo(declClass) != null) caller else vm()
 
     private fun vm(): Vm {
         hiddenVm?.let { return it }
