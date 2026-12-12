@@ -56,3 +56,15 @@ tasks.test {
 tasks.jar {
     archiveBaseName = "dexguard-unpacker"
 }
+
+// The logged version is a constant in DexGuardExtension.kt; fail the build when it and the project version differ.
+tasks.register("checkVersionConstant") {
+    val src = file("src/main/kotlin/jadx/emu/ext/dexguard/DexGuardExtension.kt")
+    val want = project.version.toString()
+    inputs.file(src)
+    doLast {
+        val got = Regex("DEXGUARD_UNPACKER_VERSION = \"([^\"]+)\"").find(src.readText())?.groupValues?.get(1)
+        check(got == want) { "DEXGUARD_UNPACKER_VERSION is $got, project version is $want" }
+    }
+}
+tasks.named("compileKotlin") { dependsOn("checkVersionConstant") }
