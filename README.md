@@ -10,7 +10,7 @@ A quick scan of the raw dex ranks the classes most likely to load hidden code. T
 
 ## Install
 
-You need jadx 1.5.6 or newer with the jadx-emu engine installed and published to `~/.m2`. This tree requires jadx-emu 0.4.12 at runtime (`requiredEmuVersion`) and compiles against 0.4.10 (the `EMU_VERSION` pin, its API floor).
+You need jadx 1.5.6 or newer with the jadx-emu engine installed and published to `~/.m2`. This tree requires jadx-emu 0.4.12 at runtime (`requiredEmuVersion`), and by default it compiles and tests against that same version (set `EMU_VERSION` to use another).
 
 ```
 ./scripts/deploy-engine.sh ~/github/jadx-emu    # builds the engine, publishes it to ~/.m2, installs the plugin jar
