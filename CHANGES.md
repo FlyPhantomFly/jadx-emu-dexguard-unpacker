@@ -1,5 +1,9 @@
 # Changes
 
+## 2.4.2
+
+- A run shows whether a native method was dispatched. The native bridge, or the replay mappings, is wrapped in a counter that records every call and its outcome as `native.backend.*` and `native.replay.*` in `telemetry.json`, and the run summary logs the totals. Before, nothing counted native dispatches, so a run could not show that arming the backend had any effect. The call and its result pass through unchanged. `CountingBridgeTest`.
+
 ## 2.4.1
 
 - A reflective call into a hidden class (`Method.invoke`, `Constructor.newInstance`, a static `Field.get`) runs in the calling VM when that VM can see the class, as on a device. Before, it ran in a separate VM, so a static the caller had just set read as its default value there. The fixpoint's top-level calls, which have no caller, keep the separate VM. `ReflectiveCallerVmTest`.

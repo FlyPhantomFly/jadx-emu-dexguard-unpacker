@@ -9,7 +9,7 @@ import jadx.plugins.emu.exec.NativeBridge as EngineNativeBridge
 import java.io.File
 import java.nio.file.Files
 
-const val DEXGUARD_UNPACKER_VERSION = "2.4.1"
+const val DEXGUARD_UNPACKER_VERSION = "2.4.2"
 
 class DexGuardExtension : EmuExtension {
 
@@ -91,7 +91,10 @@ class DexGuardExtension : EmuExtension {
      * `nativeBackend=none` opens no backend; a `native-replay.properties` replay bridge still applies when it has
      * mappings, as it does whenever a backend cannot be opened.
      */
-    internal fun resolveNativeBridge(ctx: EmuExtensionContext, config: ExtensionConfig, replay: NativeBridge): EngineNativeBridge? {
+    internal fun resolveNativeBridge(ctx: EmuExtensionContext, config: ExtensionConfig, replay: NativeBridge): EngineNativeBridge? =
+        openNativeBridge(ctx, config, replay)?.let { CountingBridge(it, if (it === replay) "replay" else "backend") }
+
+    private fun openNativeBridge(ctx: EmuExtensionContext, config: ExtensionConfig, replay: NativeBridge): EngineNativeBridge? {
         val which = config.nativeBackend
         if (which.equals("none", ignoreCase = true)) {
             if (replay.hasReplay()) ctx.log.info("dexguard-unpacker: nativeBackend=none, native replay ACTIVE")

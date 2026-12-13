@@ -397,6 +397,16 @@ internal class Unpacker(
         )
         if (run.earlierThisSession > 0 && run.loaded == 0) ctx.log.info("{}: every dex this run reached was already loaded this session; reopen the project to recover them from scratch", label)
         lastRun = run
+        for (which in listOf("backend", "replay")) {
+            val calls = Telemetry.counterOf("native.$which.calls")
+            if (calls > 0) {
+                ctx.log.info(
+                    "{}: native {} dispatch: {} call(s), {} handled, {} unknown, {} not handled, {} threw", label, which, calls,
+                    Telemetry.counterOf("native.$which.handled"), Telemetry.counterOf("native.$which.unknown"),
+                    Telemetry.counterOf("native.$which.notHandled"), Telemetry.counterOf("native.$which.threw"),
+                )
+            }
+        }
         if (limitHits > 0) ctx.log.warn("{}: {} run(s) hit the maxMillis time limit - results may be INCOMPLETE; re-run with a larger maxMillis", label, limitHits)
         writeReport(files, nativeRoutine())
         Telemetry.write(outDir.resolve("telemetry.json"))

@@ -63,6 +63,7 @@ The run summary and `report.json` count what this run recovered: dexes it loaded
 - `decrypt.captured`: custom decrypt calls recorded.
 - `sched.run` and `sched.call`: off-thread, executor and handler bodies that ran inline.
 - `hook.failed`: one of this extension's handlers threw and was skipped.
+- `native.backend.*` and `native.replay.*`: what the VMs sent through the native backend or the replay mappings. `calls` is every dispatch, then `handled`, `unknown` (the bridge could not perform the call), `notHandled` (the method is not on the list) and `threw`, and `call:<class>.<method>` counts each method. No `native.*` key means no native method was dispatched, whatever the backend was armed with. The run summary logs the same totals.
 - `engine.<KIND>`: what the engine refused, such as `HOST_DENIED`, `MISSING_STUB`, `HANDLER_FAILED` or `ABORTED`. A second form with `@ Lcls;->m()V` names the method.
 
 `scripts/results.sh` prints these and a one-line verdict on which path produced the dex.
