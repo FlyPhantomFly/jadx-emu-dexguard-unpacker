@@ -21,6 +21,10 @@ internal object InputApks {
 
     fun expand(files: List<File>): List<File> = files.flatMap { if (isBundle(it)) apksOf(it) else listOf(it) }
 
+    /** The apk to open the native libraries from: the split for [abi] (named with underscores, `split_config.arm64_v8a.apk`), else the first real apk. */
+    fun libraryApk(apks: List<File>, abi: String): File? =
+        apks.firstOrNull { it.name == "split_config.${abi.replace('-', '_')}.apk" } ?: apks.firstOrNull { Repackager.isApk(it) }
+
     private fun isBundle(f: File): Boolean = f.isFile && runCatching {
         ZipFile(f).use { z -> z.getEntry("AndroidManifest.xml") == null && z.getEntry("classes.dex") == null && z.entries().asSequence().any { !it.isDirectory && it.name.endsWith(".apk") } }
     }.getOrDefault(false)

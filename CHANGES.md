@@ -1,5 +1,9 @@
 # Changes
 
+## 2.4.4
+
+- The native backend finds a bundle's split for the ABI. The split is named with underscores (`split_config.arm64_v8a.apk`) and the ABI setting with a hyphen (`arm64-v8a`), so the lookup never matched and the backend opened the base apk, which has no libraries. `InputApksTest`.
+
 ## 2.4.3
 
 - A bundle (`.apks`, `.xapk`, `.apkm`) works as an input. The candidate scan, manifest, resources, signing certificates, repackaging and native libraries read the outer zip, which has no manifest or dex, so a bundle recovered nothing that its extracted base apk recovers. The bundle's apks are extracted once into the data directory, base first, and those are read instead; the native backend takes the bundle's split for the ABI. Requires the engine reading bundles. `InputApksTest`.

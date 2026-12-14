@@ -9,7 +9,7 @@ import jadx.plugins.emu.exec.NativeBridge as EngineNativeBridge
 import java.io.File
 import java.nio.file.Files
 
-const val DEXGUARD_UNPACKER_VERSION = "2.4.3"
+const val DEXGUARD_UNPACKER_VERSION = "2.4.4"
 
 class DexGuardExtension : EmuExtension {
 
@@ -139,7 +139,6 @@ class DexGuardExtension : EmuExtension {
     /** The APK that holds the libraries: `nativeApk` config, else the jadx input; a bundle's split for the ABI, else its base. */
     private fun nativeApk(ctx: EmuExtensionContext, config: ExtensionConfig): File? {
         config.nativeApk?.let { return File(it) }
-        val apks = InputApks.expand(ctx.jadx.args.inputFiles)
-        return apks.firstOrNull { it.name == "split_config.${config.nativeAbi}.apk" } ?: apks.firstOrNull { Repackager.isApk(it) }
+        return InputApks.libraryApk(InputApks.expand(ctx.jadx.args.inputFiles), config.nativeAbi)
     }
 }

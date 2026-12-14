@@ -41,4 +41,13 @@ class InputApksTest {
         val bundle = file(".xapk", zipBytes("base.apk" to base))
         assertEquals(InputApks.expand(listOf(bundle)), InputApks.expand(listOf(bundle)))
     }
+
+    @Test fun theLibrariesComeFromTheSplitForTheAbi() {
+        val bundle = file(".apks", zipBytes("base.apk" to base, "split_config.arm64_v8a.apk" to config, "split_config.armeabi_v7a.apk" to config))
+        val apks = InputApks.expand(listOf(bundle))
+        assertEquals("split_config.arm64_v8a.apk", InputApks.libraryApk(apks, "arm64-v8a")?.name)
+        assertEquals("base.apk", InputApks.libraryApk(apks, "x86_64")?.name, "no split for the ABI: the base")
+        val plain = file(".apk", base)
+        assertEquals(plain, InputApks.libraryApk(InputApks.expand(listOf(plain)), "arm64-v8a"))
+    }
 }
