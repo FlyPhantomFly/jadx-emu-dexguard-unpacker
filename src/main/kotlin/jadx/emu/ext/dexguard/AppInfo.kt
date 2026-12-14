@@ -52,7 +52,7 @@ internal class AppInfo(private val decompiler: JadxDecompiler) {
     }
 
     private fun archiveWith(entry: String): File? =
-        decompiler.args.inputFiles.firstOrNull { f -> runCatching { ZipFile(f).use { it.getEntry(entry) != null } }.getOrDefault(false) }
+        InputApks.expand(decompiler.args.inputFiles).firstOrNull { f -> runCatching { ZipFile(f).use { it.getEntry(entry) != null } }.getOrDefault(false) }
 
     private fun loadStrings(): Map<Int, String> {
         val arsc = decompiler.resources.firstOrNull { it.type == ResourceType.ARSC } ?: return emptyMap()
@@ -84,7 +84,7 @@ internal class AppInfo(private val decompiler: JadxDecompiler) {
     }
 
     private fun loadSigningCerts(): List<ByteArray> {
-        val apk = decompiler.args.inputFiles.firstOrNull { f ->
+        val apk = InputApks.expand(decompiler.args.inputFiles).firstOrNull { f ->
             runCatching { ZipFile(f).use { it.getEntry("AndroidManifest.xml") != null } }.getOrDefault(false)
         } ?: return emptyList()
         // ART's ApkSignatureVerifier prefers the newest scheme present; a v2/v3-only APK has no META-INF certificate

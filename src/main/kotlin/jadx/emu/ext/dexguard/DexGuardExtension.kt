@@ -9,7 +9,7 @@ import jadx.plugins.emu.exec.NativeBridge as EngineNativeBridge
 import java.io.File
 import java.nio.file.Files
 
-const val DEXGUARD_UNPACKER_VERSION = "2.4.2"
+const val DEXGUARD_UNPACKER_VERSION = "2.4.3"
 
 class DexGuardExtension : EmuExtension {
 
@@ -18,10 +18,11 @@ class DexGuardExtension : EmuExtension {
         name = "DexGuard unpacker",
         description = "Unpacks the dex files DexGuard loads at runtime",
         mode = ExtensionMode.ON_DEMAND,
-        requiredEmuVersion = "0.4.12",
+        requiredEmuVersion = "0.4.30",
     )
 
     override fun init(ctx: EmuExtensionContext) {
+        InputApks.workDir = ctx.dataDir
         val hooks = ExtHooks(ctx.hooks)   // this extension's scope of jadx-emu's Hooks; cleared by jadx-emu on unload
         val config = ExtensionConfig.load(ctx.dataDir, ctx.log)
         Telemetry.enabled = config.telemetry
@@ -135,24 +136,10 @@ class DexGuardExtension : EmuExtension {
         }
     }
 
-    /** The APK that holds the libraries: `nativeApk` config, else the jadx input; a bundle's arm64 split is extracted. */
+    /** The APK that holds the libraries: `nativeApk` config, else the jadx input; a bundle's split for the ABI, else its base. */
     private fun nativeApk(ctx: EmuExtensionContext, config: ExtensionConfig): File? {
         config.nativeApk?.let { return File(it) }
-        val apk = ctx.jadx.args.inputFiles.firstOrNull { Repackager.isApk(it) } ?: return null
-        val f = File(apk.absolutePath)
-        if (f.extension.lowercase() !in setOf("apks", "apkm", "xapk")) return f
-        val abiDir = "split_config.${config.nativeAbi}.apk"
-        return runCatching {
-            val outDir = ctx.dataDir.resolve("native-split").also { Files.createDirectories(it) }
-            val out = outDir.resolve(abiDir)
-            if (!Files.exists(out)) {
-                java.util.zip.ZipFile(f).use { bundle ->
-                    val entry = bundle.getEntry(abiDir) ?: return@runCatching null
-                    Files.copy(bundle.getInputStream(entry), out, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-                }
-            }
-            if (Files.exists(out)) out.toFile() else null
-        }.onFailure { ctx.log.warn("dexguard-unpacker: cannot extract {} from {}: {}", abiDir, f.name, it.toString()) }
-            .getOrNull()
+        val apks = InputApks.expand(ctx.jadx.args.inputFiles)
+        return apks.firstOrNull { it.name == "split_config.${config.nativeAbi}.apk" } ?: apks.firstOrNull { Repackager.isApk(it) }
     }
 }

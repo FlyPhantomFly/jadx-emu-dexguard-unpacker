@@ -10,7 +10,7 @@ A quick scan of the raw dex ranks the classes most likely to load hidden code. T
 
 ## Install
 
-You need jadx 1.5.6 or newer with the jadx-emu engine installed and published to `~/.m2`. This tree requires jadx-emu 0.4.12 at runtime (`requiredEmuVersion`), and by default it compiles and tests against that same version (set `EMU_VERSION` to use another).
+You need jadx 1.5.6 or newer with the jadx-emu engine installed and published to `~/.m2`. This tree requires jadx-emu 0.4.30 at runtime (`requiredEmuVersion`), and by default it compiles and tests against that same version (set `EMU_VERSION` to use another).
 
 ```
 ./scripts/deploy-engine.sh ~/github/jadx-emu    # builds the engine, publishes it to ~/.m2, installs the plugin jar
@@ -18,7 +18,7 @@ You need jadx 1.5.6 or newer with the jadx-emu engine installed and published to
 ./scripts/smoke.sh                              # must end with SMOKE: PASS
 ```
 
-Use the path to your own jadx-emu checkout. Restart jadx afterwards. The log should show `jadx-emu 0.4.12 loaded: ...` (or newer) and `dexguard-unpacker v2.4.0`.
+Use the path to your own jadx-emu checkout. Restart jadx afterwards. The log should show `jadx-emu 0.4.30 loaded: ...` (or newer) and `dexguard-unpacker v2.4.3`.
 
 ## Use
 
@@ -76,7 +76,7 @@ When a decryptor lives in a .so, the extension can run it through the engine's n
 | nativeAbi | arm64-v8a | ABI of the libraries. |
 | nativeApk | /path/…/split_config.arm64_v8a.apk | the APK that contains the libraries. Defaults to the jadx input; for a bundled app point it at the arm64 split (`.apks` bundles are auto-extracted). |
 
-Requires the jadx-emu 0.4.12+ engine with the unidbg extension installed; the bridge resolves at the first VM build, so extension load order doesn't matter. Note that DexGuard's loaders often invoke their natives reflectively, which the engine's host policy denies. Allow `java.lang.reflect.Method;->invoke` in the host policy (or hook it) when a run shows `HOST_UNKNOWN_INPUT @ java/lang/reflect/Method;->invoke` in the telemetry.
+Requires the jadx-emu 0.4.30+ engine with the unidbg extension installed; the bridge resolves at the first VM build, so extension load order doesn't matter. Note that DexGuard's loaders often invoke their natives reflectively, which the engine's host policy denies. Allow `java.lang.reflect.Method;->invoke` in the host policy (or hook it) when a run shows `HOST_UNKNOWN_INPUT @ java/lang/reflect/Method;->invoke` in the telemetry.
 
 On FaceTec Demo 10.0.30 the 0.4.18 engine with 2.4.0 recovers all four hidden dexes during the sweep with sweepTopN=12, maxSteps=50,000,000, maxDepth=64 and maxMillis=0, and two gated runs have identical counters. Since 2.3.4 the app's initializers find the dex files they write and decrypt more of their payloads, so the sweep does more work than with 2.3.2 (19 s on 0.4.10, 26-27 s on 0.4.11): in an interleaved comparison on the same machine it took about twice as long as 2.3.3's. On FaceTec Demo 10.1.320 the same build recovers eight hidden dexes in a sweep of well under a minute; run it with `--no-src --no-res`, because a full decompile of that app needs over 40 GB. On the same machine 0.4.6 with 2.3.1 had a 5.1-5.3 minute sweep on 10.0.30 (the `di` initializer replayed its decrypt loop), 0.4.3 about 4 minutes, and 0.4.4 recovered none. Earlier timing text here came from a stalled machine and is not comparable.
 

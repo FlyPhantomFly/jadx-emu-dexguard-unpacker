@@ -1,5 +1,9 @@
 # Changes
 
+## 2.4.3
+
+- A bundle (`.apks`, `.xapk`, `.apkm`) works as an input. The candidate scan, manifest, resources, signing certificates, repackaging and native libraries read the outer zip, which has no manifest or dex, so a bundle recovered nothing that its extracted base apk recovers. The bundle's apks are extracted once into the data directory, base first, and those are read instead; the native backend takes the bundle's split for the ABI. Requires the engine reading bundles. `InputApksTest`.
+
 ## 2.4.2
 
 - A run shows whether a native method was dispatched. The native bridge, or the replay mappings, is wrapped in a counter that records every call and its outcome as `native.backend.*` and `native.replay.*` in `telemetry.json`, and the run summary logs the totals. Before, nothing counted native dispatches, so a run could not show that arming the backend had any effect. The call and its result pass through unchanged. `CountingBridgeTest`.

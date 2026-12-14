@@ -137,7 +137,7 @@ internal class Unpacker(
      */
     private fun nativeRoutine(): List<NativeRoutineScan.Result> {
         nativeRoutineCache?.let { return it }
-        val results = ctx.jadx.args.inputFiles.firstOrNull { Repackager.isApk(it) }?.let { apk ->
+        val results = InputApks.expand(ctx.jadx.args.inputFiles).firstOrNull { Repackager.isApk(it) }?.let { apk ->
             runCatching { NativeRoutineScan.scan(apk) }
                 .onFailure { ctx.log.warn("return-to-java scan failed: {}", it.toString()) }
                 .getOrDefault(emptyList())
@@ -244,7 +244,7 @@ internal class Unpacker(
 
     private fun scan() {
         ctx.log.info("scanning for loader-like classes (mode={})...", config.scanMode)
-        val hits = CandidateScanner(ctx.jadx.args.inputFiles, ctx.emu.source, config.scanMode, ctx.log).scan()
+        val hits = CandidateScanner(InputApks.expand(ctx.jadx.args.inputFiles), ctx.emu.source, config.scanMode, ctx.log).scan()
         nativeRoutine()   // include the native return-to-Java fingerprint in "scan" output too
         if (hits.isEmpty()) {
             logNoCandidates("scan")
@@ -276,7 +276,7 @@ internal class Unpacker(
     private fun sweep() {
         startRun()
         ctx.log.info("auto-sweep: ranking loader candidates (mode={})...", config.scanMode)
-        val hits = CandidateScanner(ctx.jadx.args.inputFiles, ctx.emu.source, config.scanMode, ctx.log).scan(limit = config.sweepTopN)
+        val hits = CandidateScanner(InputApks.expand(ctx.jadx.args.inputFiles), ctx.emu.source, config.scanMode, ctx.log).scan(limit = config.sweepTopN)
         // User-injected known loaders run first, then scanner hits. Descriptors, deduped, order preserved.
         val targets = LinkedHashSet<String>()
         config.sweepClasses.forEach { targets.add(toDesc(it)) }
@@ -352,7 +352,7 @@ internal class Unpacker(
             ctx.log.info("nothing to repackage yet - unpack a class first")
             return
         }
-        val apk = ctx.jadx.args.inputFiles.firstOrNull { Repackager.isApk(it) }
+        val apk = InputApks.expand(ctx.jadx.args.inputFiles).firstOrNull { Repackager.isApk(it) }
         if (apk == null) {
             ctx.log.info("no input APK found to repackage into")
             return
