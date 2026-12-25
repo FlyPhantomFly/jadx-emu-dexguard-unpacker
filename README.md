@@ -84,6 +84,17 @@ On FaceTec Demo 10.0.30 the 0.4.18 engine with 2.4.0 recovers all four hidden de
 
 FaceTec Demo 10.0.30 (4 dex, 405 classDefs) and 10.1.320 (8 dex, 438 classDefs) with 2.4.0, Vodafone (2 dex, 167 classDefs) and PayU (2 dex, 1,679 classDefs, with `clockAdvanceMs=1000`). The Vodafone and PayU numbers are from the 1.0.x releases.
 
+## Community
+
+<p align="center">
+  <a href="https://t.me/+WeB9czfzI54zNWY5">
+    <img src="https://img.shields.io/badge/Telegram-Reverse%20Engineering%20Discussion-2CA5E0?style=for-the-badge&logo=telegram&logoColor=white" alt="Telegram: Reverse Engineering Discussion" />
+  </a><br />
+  <a href="https://t.me/Fly_Phantom_Fly">
+    <img src="https://img.shields.io/badge/Telegram-%40Fly__Phantom__Fly-26A5E4?style=for-the-badge&logo=telegram&logoColor=white" alt="Telegram: @Fly_Phantom_Fly" />
+  </a>
+</p>
+
 ## Credits and license
 
 Forked from nitanmarcel's jadx-emu-dexguard-unpacker and extended. GPLv2, see `LICENSE` and `NOTICE`.
